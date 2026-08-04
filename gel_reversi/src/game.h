@@ -34,6 +34,11 @@ typedef enum {
     RESULT_DRAW
 } MatchResult;
 
+typedef enum {
+    DIFF_EASY = 0,
+    DIFF_HARD = 1
+} Difficulty;
+
 typedef struct {
     int r, c;
     Cell from;
@@ -64,6 +69,7 @@ typedef struct {
     int pending_resolve;   /* after hold: switch turn / AI / end */
     Cell mover_side;       /* who just moved */
     int player_is_teal;    /* 1 = player teal / AI pink, 0 = opposite */
+    Difficulty difficulty;
 } Game;
 
 void Game_Init(Game *g);

@@ -40,28 +40,28 @@ static Cell Opponent(Cell side)
     return side == CELL_PLAYER ? CELL_ENEMY : CELL_PLAYER;
 }
 
-static int CountFlipsDir(const Game *g, int r, int c, int dir, Cell side)
+static int CountFlipsDir(const Cell board[BOARD_N][BOARD_N], int r, int c, int dir, Cell side)
 {
     Cell opp = Opponent(side);
     int nr = r + DR[dir];
     int nc = c + DC[dir];
     int count = 0;
-    if (!InBoard(nr, nc) || g->board[nr][nc] != opp) return 0;
-    while (InBoard(nr, nc) && g->board[nr][nc] == opp) {
+    if (!InBoard(nr, nc) || board[nr][nc] != opp) return 0;
+    while (InBoard(nr, nc) && board[nr][nc] == opp) {
         count++;
         nr += DR[dir];
         nc += DC[dir];
     }
-    if (!InBoard(nr, nc) || g->board[nr][nc] != side) return 0;
+    if (!InBoard(nr, nc) || board[nr][nc] != side) return 0;
     return count;
 }
 
-static int IsLegalMove(const Game *g, int r, int c, Cell side)
+static int IsLegalMove(const Cell board[BOARD_N][BOARD_N], int r, int c, Cell side)
 {
     int d;
-    if (!InBoard(r, c) || g->board[r][c] != CELL_EMPTY) return 0;
+    if (!InBoard(r, c) || board[r][c] != CELL_EMPTY) return 0;
     for (d = 0; d < 8; d++) {
-        if (CountFlipsDir(g, r, c, d, side) > 0) return 1;
+        if (CountFlipsDir(board, r, c, d, side) > 0) return 1;
     }
     return 0;
 }
@@ -71,7 +71,7 @@ static void RecomputeLegal(Game *g)
     int r, c;
     for (r = 0; r < BOARD_N; r++)
         for (c = 0; c < BOARD_N; c++)
-            g->legal[r][c] = IsLegalMove(g, r, c, g->current);
+            g->legal[r][c] = IsLegalMove(g->board, r, c, g->current);
 }
 
 static int HasAnyLegal(const Game *g, Cell side)
@@ -79,7 +79,7 @@ static int HasAnyLegal(const Game *g, Cell side)
     int r, c;
     for (r = 0; r < BOARD_N; r++)
         for (c = 0; c < BOARD_N; c++)
-            if (IsLegalMove(g, r, c, side)) return 1;
+            if (IsLegalMove(g->board, r, c, side)) return 1;
     return 0;
 }
 
@@ -126,7 +126,7 @@ static void BeginFlipSequence(Game *g, int r, int c, Cell side)
     g->last_flip_total = 0;
 
     for (d = 0; d < 8; d++) {
-        int flips = CountFlipsDir(g, r, c, d, side);
+        int flips = CountFlipsDir(g->board, r, c, d, side);
         int nr = r + DR[d];
         int nc = c + DC[d];
         int k;
@@ -213,16 +213,170 @@ static void PlaceStone(Game *g, int r, int c)
 {
     Cell side = g->current;
     if (g->animating) return;
-    if (!IsLegalMove(g, r, c, side)) return;
+    if (!IsLegalMove(g->board, r, c, side)) return;
     BeginFlipSequence(g, r, c, side);
     /* clear legal highlights while animating */
     memset(g->legal, 0, sizeof(g->legal));
 }
 
-static int ScoreAiMove(const Game *g, int r, int c)
+/* Classic Othello square weights: corners high, X/C squares low. */
+static const int POS_WEIGHT[BOARD_N][BOARD_N] = {
+    { 120, -20,  20,   5,   5,  20, -20, 120 },
+    { -20, -40,  -5,  -5,  -5,  -5, -40, -20 },
+    {  20,  -5,  15,   3,   3,  15,  -5,  20 },
+    {   5,  -5,   3,   3,   3,   3,  -5,   5 },
+    {   5,  -5,   3,   3,   3,   3,  -5,   5 },
+    {  20,  -5,  15,   3,   3,  15,  -5,  20 },
+    { -20, -40,  -5,  -5,  -5,  -5, -40, -20 },
+    { 120, -20,  20,   5,   5,  20, -20, 120 }
+};
+
+#define AI_SEARCH_DEPTH 4
+#define AI_SCORE_INF 1000000
+
+static void ApplyMoveOnBoard(Cell board[BOARD_N][BOARD_N], int r, int c, Cell side)
+{
+    int d;
+    board[r][c] = side;
+    for (d = 0; d < 8; d++) {
+        int flips = CountFlipsDir(board, r, c, d, side);
+        int nr = r + DR[d];
+        int nc = c + DC[d];
+        int k;
+        for (k = 0; k < flips; k++) {
+            board[nr][nc] = side;
+            nr += DR[d];
+            nc += DC[d];
+        }
+    }
+}
+
+/* Positive = good for AI (CELL_ENEMY). */
+static int EvaluateBoard(const Cell board[BOARD_N][BOARD_N])
+{
+    int r, c;
+    int pos = 0;
+    int empty = 0;
+    int my_stones = 0;
+    int opp_stones = 0;
+    int my_mob = 0;
+    int opp_mob = 0;
+    int score;
+
+    for (r = 0; r < BOARD_N; r++) {
+        for (c = 0; c < BOARD_N; c++) {
+            if (board[r][c] == CELL_ENEMY) {
+                pos += POS_WEIGHT[r][c];
+                my_stones++;
+            } else if (board[r][c] == CELL_PLAYER) {
+                pos -= POS_WEIGHT[r][c];
+                opp_stones++;
+            } else {
+                empty++;
+                if (IsLegalMove(board, r, c, CELL_ENEMY)) my_mob++;
+                if (IsLegalMove(board, r, c, CELL_PLAYER)) opp_mob++;
+            }
+        }
+    }
+
+    if (empty == 0 || (my_mob == 0 && opp_mob == 0)) {
+        if (my_stones > opp_stones) return AI_SCORE_INF / 2 + (my_stones - opp_stones) * 100;
+        if (my_stones < opp_stones) return -AI_SCORE_INF / 2 + (my_stones - opp_stones) * 100;
+        return 0;
+    }
+
+    score = pos * 3 + (my_mob - opp_mob) * 12;
+    if (empty <= 12) score += (my_stones - opp_stones) * 8;
+    return score;
+}
+
+static int AlphaBeta(Cell board[BOARD_N][BOARD_N], int depth, int alpha, int beta, Cell side)
+{
+    int moves_r[64];
+    int moves_c[64];
+    int moves_ord[64];
+    int n = 0;
+    int i, j, r, c;
+    int best;
+    int opp_has = 0;
+    Cell opp = Opponent(side);
+
+    for (r = 0; r < BOARD_N; r++) {
+        for (c = 0; c < BOARD_N; c++) {
+            if (!IsLegalMove(board, r, c, side)) continue;
+            moves_r[n] = r;
+            moves_c[n] = c;
+            moves_ord[n] = (side == CELL_ENEMY) ? POS_WEIGHT[r][c] : -POS_WEIGHT[r][c];
+            n++;
+        }
+    }
+
+    if (n == 0) {
+        for (r = 0; r < BOARD_N; r++) {
+            for (c = 0; c < BOARD_N; c++) {
+                if (IsLegalMove(board, r, c, opp)) {
+                    opp_has = 1;
+                    break;
+                }
+            }
+            if (opp_has) break;
+        }
+        if (!opp_has) return EvaluateBoard(board);
+        if (depth <= 0) return EvaluateBoard(board);
+        return AlphaBeta(board, depth - 1, alpha, beta, opp);
+    }
+
+    if (depth <= 0) return EvaluateBoard(board);
+
+    for (i = 1; i < n; i++) {
+        int kr = moves_r[i];
+        int kc = moves_c[i];
+        int ko = moves_ord[i];
+        j = i - 1;
+        while (j >= 0 && moves_ord[j] < ko) {
+            moves_r[j + 1] = moves_r[j];
+            moves_c[j + 1] = moves_c[j];
+            moves_ord[j + 1] = moves_ord[j];
+            j--;
+        }
+        moves_r[j + 1] = kr;
+        moves_c[j + 1] = kc;
+        moves_ord[j + 1] = ko;
+    }
+
+    if (side == CELL_ENEMY) {
+        best = -AI_SCORE_INF;
+        for (i = 0; i < n; i++) {
+            Cell child[BOARD_N][BOARD_N];
+            int v;
+            memcpy(child, board, sizeof(child));
+            ApplyMoveOnBoard(child, moves_r[i], moves_c[i], side);
+            v = AlphaBeta(child, depth - 1, alpha, beta, opp);
+            if (v > best) best = v;
+            if (best > alpha) alpha = best;
+            if (beta <= alpha) break;
+        }
+        return best;
+    }
+
+    best = AI_SCORE_INF;
+    for (i = 0; i < n; i++) {
+        Cell child[BOARD_N][BOARD_N];
+        int v;
+        memcpy(child, board, sizeof(child));
+        ApplyMoveOnBoard(child, moves_r[i], moves_c[i], side);
+        v = AlphaBeta(child, depth - 1, alpha, beta, opp);
+        if (v < best) best = v;
+        if (best < beta) beta = best;
+        if (beta <= alpha) break;
+    }
+    return best;
+}
+
+static int ScoreAiMoveEasy(const Cell board[BOARD_N][BOARD_N], int r, int c)
 {
     int d, flips = 0, score;
-    for (d = 0; d < 8; d++) flips += CountFlipsDir(g, r, c, d, CELL_ENEMY);
+    for (d = 0; d < 8; d++) flips += CountFlipsDir(board, r, c, d, CELL_ENEMY);
     score = flips * 10;
     if ((r == 0 || r == 7) && (c == 0 || c == 7)) score += 100;
     if ((r == 1 || r == 6) && (c == 1 || c == 6)) score -= 35;
@@ -233,24 +387,100 @@ static int ScoreAiMove(const Game *g, int r, int c)
 
 static void AiMove(Game *g)
 {
-    int r, c, best_r = -1, best_c = -1, best = -999999;
+    int r, c, best_r = -1, best_c = -1, best = -AI_SCORE_INF;
+
     if (g->board_over || g->scene != SCENE_GAME) return;
     if (g->animating) return;
     if (g->current != CELL_ENEMY) return;
-    for (r = 0; r < BOARD_N; r++) {
-        for (c = 0; c < BOARD_N; c++) {
+
+    if (g->difficulty == DIFF_EASY) {
+        for (r = 0; r < BOARD_N; r++) {
+            for (c = 0; c < BOARD_N; c++) {
+                int s;
+                if (!IsLegalMove(g->board, r, c, CELL_ENEMY)) continue;
+                s = ScoreAiMoveEasy(g->board, r, c);
+                if (s > best || (s == best && GetRandomValue(0, 1))) {
+                    best = s;
+                    best_r = r;
+                    best_c = c;
+                }
+            }
+        }
+        if (best_r >= 0) PlaceStone(g, best_r, best_c);
+        else RecomputeLegal(g);
+        return;
+    }
+
+    {
+        int moves_r[64];
+        int moves_c[64];
+        int moves_ord[64];
+        int n = 0;
+        int i, j;
+
+        for (r = 0; r < BOARD_N; r++) {
+            for (c = 0; c < BOARD_N; c++) {
+                if (!IsLegalMove(g->board, r, c, CELL_ENEMY)) continue;
+                moves_r[n] = r;
+                moves_c[n] = c;
+                moves_ord[n] = POS_WEIGHT[r][c];
+                n++;
+            }
+        }
+
+        for (i = 1; i < n; i++) {
+            int kr = moves_r[i];
+            int kc = moves_c[i];
+            int ko = moves_ord[i];
+            j = i - 1;
+            while (j >= 0 && moves_ord[j] < ko) {
+                moves_r[j + 1] = moves_r[j];
+                moves_c[j + 1] = moves_c[j];
+                moves_ord[j + 1] = moves_ord[j];
+                j--;
+            }
+            moves_r[j + 1] = kr;
+            moves_c[j + 1] = kc;
+            moves_ord[j + 1] = ko;
+        }
+
+        for (i = 0; i < n; i++) {
+            Cell child[BOARD_N][BOARD_N];
             int s;
-            if (!IsLegalMove(g, r, c, CELL_ENEMY)) continue;
-            s = ScoreAiMove(g, r, c);
+            memcpy(child, g->board, sizeof(child));
+            ApplyMoveOnBoard(child, moves_r[i], moves_c[i], CELL_ENEMY);
+            s = AlphaBeta(child, AI_SEARCH_DEPTH - 1, -AI_SCORE_INF, AI_SCORE_INF, CELL_PLAYER);
             if (s > best || (s == best && GetRandomValue(0, 1))) {
                 best = s;
-                best_r = r;
-                best_c = c;
+                best_r = moves_r[i];
+                best_c = moves_c[i];
             }
         }
     }
+
     if (best_r >= 0) PlaceStone(g, best_r, best_c);
     else RecomputeLegal(g);
+}
+
+static void PlayerSkipTurn(Game *g)
+{
+    if (g->board_over || g->scene != SCENE_GAME) return;
+    if (g->animating) return;
+    if (g->current != CELL_PLAYER) return;
+
+    g->mover_side = CELL_PLAYER;
+    g->current = CELL_ENEMY;
+    memset(g->legal, 0, sizeof(g->legal));
+
+    if (!HasAnyLegal(g, g->current)) {
+        g->current = CELL_PLAYER;
+        if (!HasAnyLegal(g, g->current)) {
+            FinishBoard(g);
+            return;
+        }
+    }
+    RecomputeLegal(g);
+    CountStones(g);
 }
 
 static void ResetBoard(Game *g)
@@ -276,6 +506,7 @@ void Game_Init(Game *g)
     memset(g, 0, sizeof(*g));
     g->scene = SCENE_TITLE;
     g->player_is_teal = 1;
+    g->difficulty = DIFF_EASY;
     ResetBoard(g);
 }
 
@@ -544,11 +775,14 @@ static void DrawGroundBackdrop(void)
         WHITE);
 }
 
-static void DrawToolbarBtn(int x, int y, const char *label)
+static void DrawToolbarBtn(int x, int y, int w, const char *label, int enabled)
 {
-    DrawRectangle(x, y, 40, 32, (Color){ 24, 48, 34, 255 });
-    DrawRectangleLinesEx((Rectangle){ (float)x, (float)y, 40, 32 }, 2, COL_LEAF);
-    DrawText(label, x + (40 - MeasureText(label, 14)) / 2, y + 9, 14, COL_ACCENT);
+    Color fill = enabled ? (Color){ 24, 48, 34, 255 } : (Color){ 20, 36, 28, 255 };
+    Color edge = enabled ? COL_LEAF : Fade(COL_LEAF, 0.35f);
+    Color text = enabled ? COL_ACCENT : Fade(COL_ACCENT, 0.35f);
+    DrawRectangle(x, y, w, 32, fill);
+    DrawRectangleLinesEx((Rectangle){ (float)x, (float)y, (float)w, 32 }, 2, edge);
+    DrawText(label, x + (w - MeasureText(label, 14)) / 2, y + 9, 14, text);
 }
 
 static void DrawBoardFrame(int ox, int oy)
@@ -642,13 +876,18 @@ void Game_Update(Game *g)
         Vector2 m = GetMousePosition();
         int mx = (int)m.x, my = (int)m.y;
         /* teal stone hitbox */
-        int teal_x = 150, pink_x = 330, stone_y = 400, stone_r = 36;
-        int start_x = SCREEN_W / 2 - 70, start_y = 500, start_w = 140, start_h = 40;
+        int teal_x = 150, pink_x = 330, stone_y = 370, stone_r = 36;
+        int easy_x = 100, hard_x = 260, diff_y = 470, diff_w = 120, diff_h = 36;
+        int start_x = SCREEN_W / 2 - 70, start_y = 530, start_w = 140, start_h = 40;
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             int dx = mx - teal_x, dy = my - stone_y;
             if (dx * dx + dy * dy <= stone_r * stone_r) g->player_is_teal = 1;
             dx = mx - pink_x; dy = my - stone_y;
             if (dx * dx + dy * dy <= stone_r * stone_r) g->player_is_teal = 0;
+            if (mx >= easy_x && mx < easy_x + diff_w && my >= diff_y && my < diff_y + diff_h)
+                g->difficulty = DIFF_EASY;
+            if (mx >= hard_x && mx < hard_x + diff_w && my >= diff_y && my < diff_y + diff_h)
+                g->difficulty = DIFF_HARD;
             if (mx >= start_x && mx < start_x + start_w && my >= start_y && my < start_y + start_h) {
                 ResetBoard(g);
                 g->scene = SCENE_GAME;
@@ -660,6 +899,8 @@ void Game_Update(Game *g)
         }
         if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A)) g->player_is_teal = 1;
         if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D)) g->player_is_teal = 0;
+        if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_UP)) g->difficulty = DIFF_EASY;
+        if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_DOWN)) g->difficulty = DIFF_HARD;
         return;
     }
 
@@ -681,9 +922,23 @@ void Game_Update(Game *g)
         g->hover_c = c;
     }
 
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && g->current == CELL_PLAYER && !g->board_over) {
-        if (CellAt((int)m.x, (int)m.y, &r, &c) && g->legal[r][c])
-            PlaceStone(g, r, c);
+    if (g->current == CELL_PLAYER && !g->board_over) {
+        int skip_x = 12;
+        int skip_y = UI_TOPBAR_H + UI_BATTLE_H + 6;
+        int skip_w = 64;
+        int skip_h = 32;
+        int mx = (int)m.x;
+        int my = (int)m.y;
+        int hit_skip = mx >= skip_x && mx < skip_x + skip_w && my >= skip_y && my < skip_y + skip_h;
+
+        if (IsKeyPressed(KEY_P) || IsKeyPressed(KEY_S))
+            PlayerSkipTurn(g);
+        else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            if (hit_skip)
+                PlayerSkipTurn(g);
+            else if (CellAt(mx, my, &r, &c) && g->legal[r][c])
+                PlaceStone(g, r, c);
+        }
     }
 
     if (g->scene == SCENE_GAME && !g->board_over && !g->animating && g->current == CELL_ENEMY)
@@ -696,12 +951,15 @@ void Game_Draw(Game *g)
     ClearBackground(COL_BG);
 
     if (g->scene == SCENE_TITLE) {
-        int teal_x = 150, pink_x = 330, stone_y = 400;
-        int start_x = SCREEN_W / 2 - 70, start_y = 500;
+        int teal_x = 150, pink_x = 330, stone_y = 370;
+        int easy_x = 100, hard_x = 260, diff_y = 470, diff_w = 120, diff_h = 36;
+        int start_x = SCREEN_W / 2 - 70, start_y = 530;
+        int easy_on = (g->difficulty == DIFF_EASY);
+        int hard_on = (g->difficulty == DIFF_HARD);
         DrawGroundBackdrop();
         DrawRectangle(0, 0, SCREEN_W, SCREEN_H, Fade(COL_TOPBAR, 0.55f));
-        DrawText("GEL REVERSI", SCREEN_W / 2 - MeasureText("GEL REVERSI", 36) / 2, 200, 36, COL_ACCENT);
-        DrawText("Choose your color", SCREEN_W / 2 - MeasureText("Choose your color", 18) / 2, 250, 18, WHITE);
+        DrawText("GEL REVERSI", SCREEN_W / 2 - MeasureText("GEL REVERSI", 36) / 2, 180, 36, COL_ACCENT);
+        DrawText("Choose your color", SCREEN_W / 2 - MeasureText("Choose your color", 18) / 2, 230, 18, WHITE);
 
         DrawStone(teal_x, stone_y, 32, 1);
         DrawStone(pink_x, stone_y, 32, 0);
@@ -717,10 +975,23 @@ void Game_Draw(Game *g)
             DrawText("YOU", pink_x - MeasureText("YOU", 16) / 2, stone_y + 48, 16, COL_ACCENT);
         }
 
+        DrawText("Difficulty", SCREEN_W / 2 - MeasureText("Difficulty", 16) / 2, 440, 16, Fade(WHITE, 0.85f));
+        DrawRectangle(easy_x, diff_y, diff_w, diff_h, easy_on ? (Color){ 40, 90, 55, 255 } : (Color){ 24, 48, 34, 255 });
+        DrawRectangleLinesEx((Rectangle){ (float)easy_x, (float)diff_y, (float)diff_w, (float)diff_h }, 2,
+                             easy_on ? COL_ACCENT : COL_LEAF);
+        DrawText("EASY", easy_x + (diff_w - MeasureText("EASY", 18)) / 2, diff_y + 9, 18,
+                 easy_on ? COL_ACCENT : WHITE);
+        DrawRectangle(hard_x, diff_y, diff_w, diff_h, hard_on ? (Color){ 40, 90, 55, 255 } : (Color){ 24, 48, 34, 255 });
+        DrawRectangleLinesEx((Rectangle){ (float)hard_x, (float)diff_y, (float)diff_w, (float)diff_h }, 2,
+                             hard_on ? COL_ACCENT : COL_LEAF);
+        DrawText("HARD", hard_x + (diff_w - MeasureText("HARD", 18)) / 2, diff_y + 9, 18,
+                 hard_on ? COL_ACCENT : WHITE);
+
         DrawRectangle(start_x, start_y, 140, 40, (Color){ 40, 90, 55, 255 });
         DrawRectangleLinesEx((Rectangle){ (float)start_x, (float)start_y, 140, 40 }, 2, COL_LEAF);
         DrawText("START", start_x + (140 - MeasureText("START", 20)) / 2, start_y + 10, 20, WHITE);
-        DrawText("Click stone to pick  |  Enter to start", SCREEN_W / 2 - MeasureText("Click stone to pick  |  Enter to start", 12) / 2, 560, 12, Fade(WHITE, 0.65f));
+        DrawText("1/2 difficulty  |  Enter to start",
+                 SCREEN_W / 2 - MeasureText("1/2 difficulty  |  Enter to start", 12) / 2, 590, 12, Fade(WHITE, 0.65f));
         EndDrawing();
         return;
     }
@@ -765,9 +1036,14 @@ void Game_Draw(Game *g)
     DrawGroundBackdrop();
 
     DrawRectangle(0, UI_TOPBAR_H + UI_BATTLE_H, SCREEN_W, UI_TOOLBAR_H, COL_TOOLBAR);
-    DrawToolbarBtn(SCREEN_W / 2 - 70, UI_TOPBAR_H + UI_BATTLE_H + 6, "x1");
-    DrawToolbarBtn(SCREEN_W / 2 - 20, UI_TOPBAR_H + UI_BATTLE_H + 6, "M");
-    DrawToolbarBtn(SCREEN_W / 2 + 30, UI_TOPBAR_H + UI_BATTLE_H + 6, "?");
+    {
+        int tb_y = UI_TOPBAR_H + UI_BATTLE_H + 6;
+        int can_skip = !g->animating && g->current == CELL_PLAYER && !g->board_over;
+        DrawToolbarBtn(12, tb_y, 64, "SKIP", can_skip);
+        DrawToolbarBtn(SCREEN_W / 2 - 70, tb_y, 40, "x1", 1);
+        DrawToolbarBtn(SCREEN_W / 2 - 20, tb_y, 40, "M", 1);
+        DrawToolbarBtn(SCREEN_W / 2 + 30, tb_y, 40, "?", 1);
+    }
 
     DrawBoard(g);
     EndDrawing();

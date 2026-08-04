@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gel Reversi (젤리버시) — 게임 매뉴얼</title>
+  <style>
+    :root {
+      --bg: #0e1612;
+      --panel: #15241c;
+      --panel2: #1a3024;
+      --line: #2a4a38;
+      --text: #eef3ea;
+      --muted: #9bb3a4;
+      --accent: #ffe566;
+      --leaf: #7bc96f;
+      --teal: #2ec4b6;
+      --teal-hi: #7eeae0;
+      --pink: #f472b6;
+      --pink-hi: #fbcfe8;
+      --danger: #e74c3c;
+      --wood: #5a3a22;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", "Malgun Gothic", sans-serif;
+      line-height: 1.55;
+      font-size: 15px;
+    }
+    a { color: var(--leaf); text-decoration: none; }
+    a:hover { color: var(--accent); }
+
+    /* 16:9 stage */
+    .stage {
+      width: min(1280px, 100%);
+      margin: 0 auto;
+      aspect-ratio: 16 / 9;
+      max-height: 100vh;
+      display: grid;
+      grid-template-columns: 220px 1fr;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      overflow: hidden;
+    }
+    @media (max-width: 900px) {
+      .stage {
+        aspect-ratio: auto;
+        max-height: none;
+        min-height: 100vh;
+        grid-template-columns: 1fr;
+      }
+      nav { position: sticky; top: 0; z-index: 5; }
+    }
+
+    nav {
+      background: #101c16;
+      border-right: 1px solid var(--line);
+      padding: 20px 14px;
+      overflow-y: auto;
+    }
+    nav .brand {
+      color: var(--accent);
+      font-weight: 700;
+      font-size: 18px;
+      margin-bottom: 4px;
+    }
+    nav .sub {
+      color: var(--muted);
+      font-size: 12px;
+      margin-bottom: 18px;
+    }
+    nav a {
+      display: block;
+      padding: 8px 10px;
+      border-radius: 4px;
+      color: var(--text);
+      font-size: 13px;
+      margin-bottom: 2px;
+    }
+    nav a:hover, nav a:focus { background: var(--panel2); color: var(--accent); }
+
+    main {
+      overflow-y: auto;
+      padding: 28px 32px 48px;
+    }
+    section {
+      margin-bottom: 36px;
+      padding-bottom: 28px;
+      border-bottom: 1px solid var(--line);
+    }
+    section:last-child { border-bottom: 0; }
+    h2 {
+      font-size: 22px;
+      color: var(--accent);
+      margin-bottom: 10px;
+      letter-spacing: 0.02em;
+    }
+    h3 {
+      font-size: 15px;
+      color: var(--leaf);
+      margin: 18px 0 8px;
+    }
+    p, li { color: var(--text); }
+    .muted { color: var(--muted); font-size: 13px; }
+    ul, ol { padding-left: 1.2em; }
+    li { margin: 4px 0; }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--panel2);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 14px 16px;
+    }
+    .card h4 {
+      font-size: 13px;
+      color: var(--accent);
+      margin-bottom: 8px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      margin-top: 8px;
+    }
+    th, td {
+      border: 1px solid var(--line);
+      padding: 7px 10px;
+      text-align: left;
+    }
+    th { background: #122018; color: var(--leaf); font-weight: 600; }
+
+    .swatch {
+      display: inline-block;
+      width: 12px; height: 12px;
+      border-radius: 50%;
+      vertical-align: -1px;
+      margin-right: 4px;
+    }
+    .layout-demo {
+      display: grid;
+      grid-template-rows: 36px 1fr 40px 1.4fr;
+      height: 280px;
+      border: 2px solid var(--line);
+      border-radius: 4px;
+      overflow: hidden;
+      font-size: 12px;
+    }
+    .layout-demo > div {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-bottom: 1px solid var(--line);
+      text-align: center;
+      padding: 6px;
+    }
+    .layout-demo > div:last-child { border-bottom: 0; }
+    .ld-top { background: #0f2418; color: var(--accent); }
+    .ld-battle {
+      background: linear-gradient(180deg, #5a8a4a, #2d5a3d);
+      color: #fff;
+      gap: 24px;
+    }
+    .ld-tool { background: #0f2418; color: var(--leaf); }
+    .ld-board { background: #1e4d32; color: var(--accent); }
+
+    .flow {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      margin-top: 10px;
+    }
+    .flow span {
+      background: var(--panel2);
+      border: 1px solid var(--line);
+      padding: 6px 10px;
+      border-radius: 4px;
+      font-size: 12px;
+    }
+    .flow .arrow { border: 0; background: transparent; color: var(--accent); padding: 0 2px; }
+
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .pill.must { background: #1e4a2e; color: var(--leaf); }
+    .pill.should { background: #3a3520; color: var(--accent); }
+    .pill.cut { background: #3a2020; color: #f0a0a0; }
+    .pill.phase { background: #203040; color: #9ec9ff; }
+
+    .slime {
+      width: 36px; height: 30px;
+      border-radius: 50% 50% 42% 42%;
+      display: inline-block;
+      position: relative;
+      vertical-align: middle;
+    }
+    .slime.teal { background: radial-gradient(circle at 35% 28%, var(--teal-hi), var(--teal)); }
+    .slime.pink { background: radial-gradient(circle at 35% 28%, var(--pink-hi), var(--pink)); }
+    .slime::after {
+      content: "";
+      position: absolute;
+      width: 5px; height: 5px; border-radius: 50%;
+      background: #111;
+      top: 10px; left: 9px;
+      box-shadow: 12px 0 #111;
+    }
+
+    .foot {
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    /* —— figures —— */
+    .fig {
+      background: #0f1c15;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px;
+      margin-top: 12px;
+    }
+    .fig-cap {
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 10px;
+    }
+    .fig-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: stretch;
+      justify-content: center;
+    }
+    .fig-row > .fig { flex: 1; min-width: 220px; margin-top: 0; }
+
+    .mini-board {
+      display: grid;
+      grid-template-columns: repeat(5, 28px);
+      grid-template-rows: repeat(5, 28px);
+      gap: 2px;
+      margin: 0 auto;
+      width: max-content;
+    }
+    .mb-cell {
+      background: #2f6b45;
+      border-radius: 3px;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .mb-cell.dark { background: #245538; }
+    .disc {
+      width: 18px; height: 18px; border-radius: 50%;
+      box-shadow: inset -2px -2px 0 rgba(0,0,0,.2);
+    }
+    .disc.teal { background: radial-gradient(circle at 35% 30%, var(--teal-hi), var(--teal)); }
+    .disc.pink { background: radial-gradient(circle at 35% 30%, var(--pink-hi), var(--pink)); }
+    .disc.new {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+    .mb-cell .tag {
+      position: absolute;
+      bottom: -1px; right: 1px;
+      font-size: 9px;
+      color: var(--accent);
+      font-weight: 700;
+      text-shadow: 0 0 3px #000;
+    }
+
+    /* line-colored cell borders for summon diagram */
+    .ln-a { box-shadow: inset 0 0 0 2px #5dade2; background: #1a3d4a !important; }
+    .ln-b { box-shadow: inset 0 0 0 2px #f5b041; background: #4a3a18 !important; }
+    .ln-c { box-shadow: inset 0 0 0 2px #af7ac5; background: #3a2048 !important; }
+    .ln-place { box-shadow: inset 0 0 0 3px var(--accent) !important; }
+
+    .summon-demo {
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 16px;
+      align-items: center;
+    }
+    @media (max-width: 900px) {
+      .summon-demo { grid-template-columns: 1fr; }
+    }
+    .summon-board-wrap { text-align: center; }
+    .summon-board {
+      display: grid;
+      grid-template-columns: repeat(7, 32px);
+      grid-template-rows: repeat(7, 32px);
+      gap: 3px;
+      margin: 0 auto;
+      width: max-content;
+    }
+    .summon-board .mb-cell { border-radius: 4px; }
+    .summon-board .disc { width: 20px; height: 20px; }
+    .summon-legend {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .leg-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: #183024;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 13px;
+    }
+    .leg-swatch {
+      width: 18px; height: 18px;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+    .leg-swatch.a { background: #1a3d4a; box-shadow: inset 0 0 0 2px #5dade2; }
+    .leg-swatch.b { background: #4a3a18; box-shadow: inset 0 0 0 2px #f5b041; }
+    .leg-swatch.c { background: #3a2048; box-shadow: inset 0 0 0 2px #af7ac5; }
+    .leg-swatch.place { background: #2f6b45; box-shadow: inset 0 0 0 3px var(--accent); }
+
+    .steps3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-top: 12px;
+    }
+    @media (max-width: 900px) {
+      .steps3 { grid-template-columns: 1fr; }
+    }
+    .step {
+      background: #122018;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 10px;
+      font-size: 12px;
+    }
+    .step .n {
+      color: var(--accent);
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+
+    .compass {
+      position: relative;
+      width: 160px; height: 160px;
+      margin: 8px auto;
+    }
+    .compass .hub {
+      position: absolute;
+      left: 50%; top: 50%;
+      width: 28px; height: 28px;
+      margin: -14px 0 0 -14px;
+      border-radius: 50%;
+      background: var(--teal);
+      border: 2px solid var(--accent);
+    }
+    .compass .arm {
+      position: absolute;
+      left: 50%; top: 50%;
+      width: 52px;
+      height: 22px;
+      margin-top: -11px;
+      transform-origin: 0 50%;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      padding-left: 16px;
+    }
+    .compass .arm .chip {
+      background: var(--panel2);
+      border: 1px solid var(--leaf);
+      color: var(--accent);
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 3px;
+      white-space: nowrap;
+    }
+    .compass .ray {
+      position: absolute;
+      left: 14px; top: 50%;
+      width: 36px; height: 2px;
+      background: var(--leaf);
+      margin-top: -1px;
+    }
+
+    .merge-demo {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 8px 0;
+    }
+    .slime-box {
+      text-align: center;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .slime.lv1 { width: 22px; height: 18px; }
+    .slime.lv2 { width: 28px; height: 22px; }
+    .slime.lv3 { width: 34px; height: 26px; }
+    .slime.lv5 { width: 44px; height: 34px; }
+    .slime.lv5::before {
+      content: "";
+      position: absolute;
+      top: -6px; left: 50%;
+      transform: translateX(-50%);
+      border: 5px solid transparent;
+      border-bottom-color: var(--teal-hi);
+    }
+    .op { font-size: 22px; color: var(--accent); font-weight: 700; }
+
+    .lane-map {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 10px;
+      align-items: center;
+      font-size: 12px;
+    }
+    .lanes {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .lane {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: #183024;
+      padding: 4px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--line);
+    }
+    .lane.on { border-color: var(--accent); }
+    .hpbar {
+      width: 48px; height: 6px;
+      background: #3a2020;
+      border-radius: 1px;
+      overflow: hidden;
+    }
+    .hpbar > i { display: block; height: 100%; background: var(--danger); }
+
+    .target-ring {
+      outline: 2px solid var(--danger);
+      outline-offset: 2px;
+      border-radius: 50%;
+    }
+
+    .item-gem {
+      width: 14px; height: 14px;
+      background: var(--accent);
+      clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
+      display: inline-block;
+      vertical-align: middle;
+      box-shadow: 0 0 8px rgba(255,229,102,.6);
+    }
+
+    .concept {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 12px;
+    }
+    .concept .box {
+      background: var(--panel2);
+      border: 1px dashed var(--line);
+      border-radius: 8px;
+      padding: 12px 16px;
+      text-align: center;
+      font-size: 12px;
+      min-width: 100px;
+    }
+    .concept .arr { color: var(--accent); font-size: 20px; }
+
+    .stat-bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 8px;
+      height: 90px;
+      padding: 8px 4px 0;
+      justify-content: center;
+    }
+    .stat-bars .col {
+      width: 28px;
+      background: linear-gradient(180deg, var(--teal-hi), var(--teal));
+      border-radius: 3px 3px 0 0;
+      position: relative;
+    }
+    .stat-bars .col span {
+      position: absolute;
+      bottom: -18px;
+      left: 0; right: 0;
+      text-align: center;
+      font-size: 10px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <nav>
+      <div class="brand">Gel Reversi</div>
+      <div class="sub">젤리버시 · Manual · 16:9</div>
+      <a href="#overview">1. 한눈에 보기</a>
+      <a href="#screen">2. 화면 구성</a>
+      <a href="#loop">3. 턴 루프</a>
+      <a href="#othello">4. 오셀로 ↔ 소환</a>
+      <a href="#battle">5. 전투·승패</a>
+      <a href="#items">6. 아이템</a>
+      <a href="#visual">7. 비주얼·조작</a>
+      <a href="#tech">8. 기술·용량</a>
+      <a href="#scope">9. 스코프·단계</a>
+      <a href="#refs">10. 참고 파일</a>
+    </nav>
+
+    <main>
+      <section id="overview">
+        <h2>1. 한눈에 보기</h2>
+        <p><strong>Gel Reversi (젤리버시)</strong>는 오셀로로 판을 짜고, 뒤집은 방향마다 슬라임을 소환·머지하며, 상단에서 자동 전투로 승패를 가르는 게임입니다.</p>
+        <div class="fig">
+          <div class="concept">
+            <div class="box">
+              <div class="mini-board" style="grid-template-columns:repeat(3,22px);grid-template-rows:repeat(3,22px);transform:scale(.9)">
+                <div class="mb-cell"><div class="disc teal"></div></div>
+                <div class="mb-cell dark"><div class="disc pink"></div></div>
+                <div class="mb-cell"><div class="disc teal"></div></div>
+                <div class="mb-cell dark"><div class="disc pink"></div></div>
+                <div class="mb-cell"><div class="disc teal new"></div></div>
+                <div class="mb-cell dark"><div class="disc pink"></div></div>
+                <div class="mb-cell"></div>
+                <div class="mb-cell dark"><div class="disc teal"></div></div>
+                <div class="mb-cell"></div>
+              </div>
+              <div style="margin-top:6px">오셀로</div>
+            </div>
+            <div class="arr">→</div>
+            <div class="box">
+              <span class="slime teal lv2"></span>
+              <span class="slime teal lv3"></span>
+              <div style="margin-top:6px">방향별 소환</div>
+            </div>
+            <div class="arr">→</div>
+            <div class="box">
+              <span class="slime teal lv3"></span>
+              <span style="color:var(--danger);font-weight:700"> VS </span>
+              <span class="slime pink lv2 target-ring"></span>
+              <div style="margin-top:6px">자동 전투</div>
+            </div>
+          </div>
+          <p class="fig-cap">보드에서 판을 짜고 → 슬라임을 키우고 → 전멸로 승리</p>
+        </div>
+        <div class="grid-2" style="margin-top:14px">
+          <div class="card">
+            <h4>핵심 재미</h4>
+            <ul>
+              <li>위험한 자리(C/X)에 욕심내며 아이템을 먹는 손맛</li>
+              <li>한 수로 여러 라인 소환 → 전황 급변</li>
+              <li>같은 라인 머지로 고레벨 슬라임 육성</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4>고정 결정</h4>
+            <ul>
+              <li>모드: <strong>AI 대전만</strong></li>
+              <li>화면: 타이틀 → 인게임 → 결과</li>
+              <li>팀색: <span class="swatch" style="background:var(--teal)"></span>청록 vs <span class="swatch" style="background:var(--pink)"></span>분홍 (타이틀에서 선택)</li>
+              <li>승패: <strong>유닛 전멸</strong> (돌 수 ≠ 승패)</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="screen">
+        <h2>2. 화면 구성</h2>
+        <p class="muted">목업(`ingame_mockup.html`)을 UI 매뉴얼로 삼음. 게임 창은 세로 480×800, 이 문서는 16:9로 읽기용.</p>
+        <div class="grid-2" style="margin-top:12px">
+          <div class="layout-demo" aria-label="인게임 레이아웃">
+            <div class="ld-top">탑바 · 제목 / YOUR TURN / 점수</div>
+            <div class="ld-battle">
+              <div><span class="slime teal"></span> 플레이어 레인</div>
+              <div>VS</div>
+              <div><span class="slime pink"></span> 적 레인 · 타겟링</div>
+            </div>
+            <div class="ld-tool">×2 · 음소거 · ?</div>
+            <div class="ld-board">8×8 오셀로 · 합법수 · 아이템 마크 · 소환 예상</div>
+          </div>
+          <div class="card">
+            <h4>영역별 역할</h4>
+            <table>
+              <tr><th>영역</th><th>하는 일</th></tr>
+              <tr><td>탑바</td><td>턴·점수·브랜드</td></tr>
+              <tr><td>전투</td><td>슬라임 HP/레벨, 포커스 타겟</td></tr>
+              <tr><td>툴바</td><td>배속 / 음소거 / 도움말</td></tr>
+              <tr><td>보드</td><td>착수, 뒤집기, 아이템 획득</td></tr>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="loop">
+        <h2>3. 턴 루프</h2>
+        <div class="fig">
+          <div class="flow" style="justify-content:center">
+            <span>① <span class="item-gem"></span> 아이템</span><span class="arrow">→</span>
+            <span>② <span class="disc teal" style="display:inline-block;vertical-align:-4px"></span> 배치</span><span class="arrow">→</span>
+            <span>③ 뒤집기+소환</span><span class="arrow">→</span>
+            <span>④ <span class="slime teal lv1" style="transform:scale(.7)"></span> 전투</span><span class="arrow">→</span>
+            <span>⑤ AI</span>
+          </div>
+          <p class="fig-cap">한 턴의 흐름 · 패스 시 ②③ 생략 후 ④만</p>
+        </div>
+        <h3>예외</h3>
+        <ul>
+          <li><strong>패스</strong> (둘 곳 없음): 소환 없이 전투 1라운드만 후 상대 턴</li>
+          <li><strong>양측 패스</strong>: 오셀로 종료 → 잔여 유닛만 연속 전투 (배속)</li>
+          <li>보드 종료 시 한쪽에만 유닛이 있으면 즉시 승패</li>
+        </ul>
+      </section>
+
+      <section id="othello">
+        <h2>4. 오셀로 ↔ 소환</h2>
+        <p>한 칸에 돌을 두면, <strong>뒤집기가 난 직선(라인)마다</strong> 슬라임이 1마리 나옵니다. 그 라인에서 뒤집은 분홍 개수 = 레벨.</p>
+
+        <div class="fig">
+          <h4 style="text-align:center;color:var(--leaf);font-size:14px;margin-bottom:12px">예시: 한 수로 라인 3개 → 슬라임 3마리</h4>
+          <div class="summon-demo">
+            <div class="summon-board-wrap">
+              <div class="summon-board" aria-label="소환 예시 보드">
+                <!-- r0: north endpoint -->
+                <div class="mb-cell dark"></div>
+                <div class="mb-cell"></div>
+                <div class="mb-cell dark"></div>
+                <div class="mb-cell ln-b"><div class="disc teal"></div></div>
+                <div class="mb-cell dark"></div>
+                <div class="mb-cell"></div>
+                <div class="mb-cell dark"></div>
+                <!-- r1 -->
+                <div class="mb-cell"></div>
+                <div class="mb-cell dark"></div>
+                <div class="mb-cell"></div>
+                <div class="mb-cell dark ln-b"><div class="disc pink"></div></div>
+                <div class="mb-cell"></div>
+                <div class="mb-cell dark ln-c"><div class="disc teal"></div></div>
+                <div class="mb-cell"></div>
+                <!-- r2 -->
+                <div class="mb-cell dark"></div>
+                <div class="mb-cell"></div>
+                <div class="mb-cell dark"></div>
+                <div class="mb-cell ln-b"><div class="disc pink"></div></div>
+                <div class="mb-cell dark ln-c"><div class="disc pink"></div></div>
+                <div class="mb-cell"></div>
+                <div class="mb-cell dark"></div>
+                <!-- r3: west + place -->
+                <div class="mb-cell ln-a"><div class="disc teal"></div></div>
+                <div class="mb-cell dark ln-a"><div class="disc pink"></div></div>
+                <div class="mb-cell ln-a"><div class="disc pink"></div></div>
+                <div class="mb-cell dark ln-place"><div class="disc teal new"></div></div>
+                <div class="mb-cell"></div>
+                <div class="mb-cell dark"></div>
+                <div class="mb-cell"></div>
+                <!-- r4-6 empty -->
+                <div class="mb-cell dark"></div><div class="mb-cell"></div><div class="mb-cell dark"></div><div class="mb-cell"></div><div class="mb-cell dark"></div><div class="mb-cell"></div><div class="mb-cell dark"></div>
+                <div class="mb-cell"></div><div class="mb-cell dark"></div><div class="mb-cell"></div><div class="mb-cell dark"></div><div class="mb-cell"></div><div class="mb-cell dark"></div><div class="mb-cell"></div>
+                <div class="mb-cell dark"></div><div class="mb-cell"></div><div class="mb-cell dark"></div><div class="mb-cell"></div><div class="mb-cell dark"></div><div class="mb-cell"></div><div class="mb-cell dark"></div>
+              </div>
+              <p class="fig-cap" style="margin-top:8px">같은 색 테두리로 이어진 칸 = <strong>하나의 라인</strong></p>
+            </div>
+            <div class="summon-legend">
+              <div class="leg-row">
+                <div class="leg-swatch place"></div>
+                <div><strong>노란 칸</strong> = 방금 둔 돌 (착수)</div>
+              </div>
+              <div class="leg-row">
+                <div class="leg-swatch a"></div>
+                <div>
+                  <strong style="color:#5dade2">파란 라인 (← 서쪽)</strong><br>
+                  분홍 <strong>2</strong>개 뒤집힘 →
+                  <span class="slime teal lv2" style="transform:scale(.8);margin:0 4px"></span>
+                  <strong>슬라임 Lv2</strong>
+                </div>
+              </div>
+              <div class="leg-row">
+                <div class="leg-swatch b"></div>
+                <div>
+                  <strong style="color:#f5b041">주황 라인 (↑ 북쪽)</strong><br>
+                  분홍 <strong>2</strong>개 뒤집힘 →
+                  <span class="slime teal lv2" style="transform:scale(.8);margin:0 4px"></span>
+                  <strong>슬라임 Lv2</strong>
+                </div>
+              </div>
+              <div class="leg-row">
+                <div class="leg-swatch c"></div>
+                <div>
+                  <strong style="color:#af7ac5">보라 라인 (↗ 대각)</strong><br>
+                  분홍 <strong>1</strong>개 뒤집힘 →
+                  <span class="slime teal lv1" style="transform:scale(.8);margin:0 4px"></span>
+                  <strong>슬라임 Lv1</strong>
+                </div>
+              </div>
+              <div class="leg-row" style="border-color:var(--accent)">
+                <div style="font-size:18px;color:var(--accent)">Σ</div>
+                <div>이번 수 결과: <strong>슬라임 3마리</strong> (라인 수 = 소환 수)</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="steps3">
+            <div class="step">
+              <div class="n">1. 착수</div>
+              합법 칸에 내 돌을 둡니다.
+            </div>
+            <div class="step">
+              <div class="n">2. 라인 찾기</div>
+              8방향 중 <em>분홍이 1개 이상 있고 끝에 내 돌</em>이 있는 직선만 뒤집습니다. 각 직선이 곧 <strong>전투 레인</strong>입니다.
+            </div>
+            <div class="step">
+              <div class="n">3. 소환</div>
+              라인마다 슬라임 1마리. 레벨 = 그 라인에서 뒤집은 개수 (1~6).
+            </div>
+          </div>
+        </div>
+
+        <div class="fig" style="margin-top:14px">
+          <h4 style="text-align:center;color:var(--leaf);font-size:13px;margin-bottom:4px">같은 라인에 다시 소환되면 → 머지</h4>
+          <div class="merge-demo">
+            <div class="slime-box">
+              <div class="slime teal lv2"></div>
+              <div>기존 레인W<br>Lv2 (피해 4)</div>
+            </div>
+            <div class="op">+</div>
+            <div class="slime-box">
+              <div class="slime teal lv3"></div>
+              <div>또 레인W<br>이번 Lv3</div>
+            </div>
+            <div class="op">=</div>
+            <div class="slime-box">
+              <div class="slime teal lv5"></div>
+              <div>머지 Lv5<br>피해 4 유지</div>
+            </div>
+          </div>
+          <p class="fig-cap">라인당 내 유닛은 항상 최대 1마리 · 레벨 min(6, 합)</p>
+        </div>
+
+        <div class="grid-2" style="margin-top:14px">
+          <div class="card">
+            <h4>한 줄 요약</h4>
+            <ul>
+              <li><strong>라인</strong> = 착수 칸에서 뻗은 8방향 직선</li>
+              <li><strong>라인 1개</strong> = 슬라임 1마리</li>
+              <li><strong>뒤집힌 수</strong> = 그 슬라임의 레벨</li>
+              <li>이미 나온 유닛은 돌 색이 바뀌어도 안 바뀜</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4>전투 화면과의 연결</h4>
+            <ul>
+              <li>N,NE,E,SE,S,SW,W,NW → 레인 0~7</li>
+              <li>같은 레인 재소환 = 머지</li>
+              <li>아이템도 그 레인 유닛에 붙음</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="battle">
+        <h2>5. 전투·승패</h2>
+        <div class="fig">
+          <div class="lane-map">
+            <div class="lanes">
+              <div class="lane"><span class="slime teal lv2"></span><div class="hpbar"><i style="width:80%"></i></div> Lv2</div>
+              <div class="lane on"><span class="slime teal lv3"></span><div class="hpbar"><i style="width:60%"></i></div> 공격중</div>
+              <div class="lane"><span class="slime teal lv1"></span><div class="hpbar"><i style="width:100%"></i></div> Lv1</div>
+            </div>
+            <div style="text-align:center;color:var(--accent);font-weight:700">동시<br>1라운드</div>
+            <div class="lanes">
+              <div class="lane"><span class="slime pink lv1"></span><div class="hpbar"><i style="width:40%"></i></div> 최저HP</div>
+              <div class="lane on"><span class="slime pink lv3 target-ring"></span><div class="hpbar"><i style="width:70%"></i></div> 포커스</div>
+              <div class="lane"><span class="slime pink lv2"></span><div class="hpbar"><i style="width:90%"></i></div> Lv2</div>
+            </div>
+          </div>
+          <p class="fig-cap">빨간 링 = 플레이어 클릭 타겟 · 없으면 최저 HP 우선</p>
+        </div>
+        <div class="grid-2" style="margin-top:14px">
+          <div class="card">
+            <h4>라운드 · 스탯</h4>
+            <ul>
+              <li>턴당 <strong>동시 1회 공격</strong></li>
+              <li>스탯: HP + ATK만</li>
+            </ul>
+            <div class="stat-bars" title="레벨별 상대 HP">
+              <div class="col" style="height:20%"><span>1</span></div>
+              <div class="col" style="height:33%"><span>2</span></div>
+              <div class="col" style="height:48%"><span>3</span></div>
+              <div class="col" style="height:64%"><span>4</span></div>
+              <div class="col" style="height:80%"><span>5</span></div>
+              <div class="col" style="height:100%"><span>6</span></div>
+            </div>
+            <p class="muted" style="text-align:center;margin-top:20px">레벨↑ = 크기·HP·ATK↑</p>
+          </div>
+          <div class="card">
+            <h4>타겟팅</h4>
+            <ol>
+              <li>플레이어가 클릭한 적 (포커스)</li>
+              <li>최저 HP</li>
+              <li>배치 순서가 빠른 적</li>
+            </ol>
+            <h4 style="margin-top:12px">승패 (대칭)</h4>
+            <table>
+              <tr><th>조건</th><th>결과</th></tr>
+              <tr><td>적 0 · 나 ≥1</td><td>승리</td></tr>
+              <tr><td>나 0 · 적 ≥1</td><td>패배</td></tr>
+              <tr><td>양쪽 0</td><td>무승부</td></tr>
+            </table>
+            <p class="muted" style="margin-top:8px">※ 적 유닛이 한 번도 없던 초반엔 승리 판정 금지</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="items">
+        <h2>6. 아이템</h2>
+        <div class="fig">
+          <div class="concept">
+            <div class="box">
+              <div class="mini-board" style="grid-template-columns:repeat(3,26px);grid-template-rows:repeat(3,26px)">
+                <div class="mb-cell dark"></div>
+                <div class="mb-cell" style="box-shadow:inset 0 0 0 2px var(--accent)"><span class="item-gem"></span></div>
+                <div class="mb-cell dark"></div>
+                <div class="mb-cell"><div class="disc pink"></div></div>
+                <div class="mb-cell dark"><div class="disc teal new"></div></div>
+                <div class="mb-cell"><div class="disc pink"></div></div>
+                <div class="mb-cell dark"></div>
+                <div class="mb-cell"><div class="disc teal"></div></div>
+                <div class="mb-cell dark"></div>
+              </div>
+              <div style="margin-top:6px">보드 마크</div>
+            </div>
+            <div class="arr">→ 밟기 →</div>
+            <div class="box">
+              <span class="slime teal lv3"></span>
+              <div style="margin-top:4px"><span class="item-gem"></span> 독 · 광역 …</div>
+              <div style="margin-top:6px">해당 라인 유닛에 부착</div>
+            </div>
+          </div>
+          <p class="fig-cap">라인당 마크 1 · 턴당 최대 2 · 노랑 보석 = 아이템</p>
+        </div>
+        <p style="margin-top:12px">유닛에 붙어 <strong>유지</strong>. 머지 시 효과 합침(동일 효과 중복 없음).</p>
+        <table>
+          <tr><th>ID</th><th>이름</th><th>효과</th><th>우선</th></tr>
+          <tr><td>POISON</td><td>독</td><td>공격 시 독 부여 · 라운드 종료 시 고정 4</td><td><span class="pill must">Must</span></td></tr>
+          <tr><td>STUN</td><td>기절</td><td>다음 1라운드 공격 불가</td><td><span class="pill must">Must</span></td></tr>
+          <tr><td>AOE</td><td>광역</td><td>타겟 ±1 레인에 ATK 50%</td><td><span class="pill must">Must</span></td></tr>
+          <tr><td>LVUP</td><td>레벨+1</td><td>소환 직후 +1 (상한 6)</td><td><span class="pill must">Must</span></td></tr>
+          <tr><td>SHIELD</td><td>보호막</td><td>고정 10 흡수</td><td><span class="pill should">Should</span></td></tr>
+          <tr><td>INVULN</td><td>무적</td><td>다음 전투 1라운드 피해 0</td><td><span class="pill should">Should</span></td></tr>
+        </table>
+        <h3>등장 확률</h3>
+        <table>
+          <tr><th>칸</th><th>확률</th></tr>
+          <tr><td>일반 합법수·뒤집힐 돌</td><td>10%</td></tr>
+          <tr><td>C스퀘어</td><td>30%</td></tr>
+          <tr><td>X스퀘어</td><td>45%</td></tr>
+        </table>
+      </section>
+
+      <section id="visual">
+        <h2>7. 비주얼·조작</h2>
+        <div class="fig">
+          <div class="merge-demo">
+            <div class="slime-box"><div class="slime teal lv1"></div><div>Lv1</div></div>
+            <div class="slime-box"><div class="slime teal lv2"></div><div>Lv2</div></div>
+            <div class="slime-box"><div class="slime teal lv3"></div><div>Lv3</div></div>
+            <div class="slime-box"><div class="slime teal lv5"></div><div>Lv5+</div></div>
+            <div class="op">|</div>
+            <div class="slime-box"><div class="slime pink lv2"></div><div>적 팀</div></div>
+            <div class="slime-box"><div class="disc teal" style="width:22px;height:22px;margin:4px auto"></div><div>돌=팀색</div></div>
+          </div>
+          <p class="fig-cap">팀 색 통일 · 레벨은 크기·돌기만 변화 · 돌도 같은 팔레트</p>
+        </div>
+        <div class="grid-2" style="margin-top:14px">
+          <div class="card">
+            <h4>비주얼 규칙</h4>
+            <ul>
+              <li>합법수: 노란 점선/하이라이트</li>
+              <li>호버: 방향별 소환 예상</li>
+              <li>Raylib 절차적 렌더 (AI PNG 제출 금지)</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4>조작·QOL</h4>
+            <ul>
+              <li>타이틀에서 색 선택</li>
+              <li>적 슬라임 클릭 = 포커스</li>
+              <li>배속 · 음소거 · 툴팁</li>
+              <li>뒤집기 연출 + 턴 전환 텀</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section id="tech">
+        <h2>8. 기술·용량</h2>
+        <table>
+          <tr><th>항목</th><th>내용</th></tr>
+          <tr><td>엔진</td><td>Raylib + C/C++</td></tr>
+          <tr><td>플랫폼</td><td>Windows 단독 exe (웹 금지)</td></tr>
+          <tr><td>용량</td><td>압축 해제 후 ≤ <strong>1,474,560</strong> bytes</td></tr>
+          <tr><td>해상도</td><td>480×800 세로</td></tr>
+          <tr><td>공모전</td><td><a href="https://2pgarcade.com/contest-144mb.html" target="_blank" rel="noopener">1.44MB GAME_DEV CONTEST</a> · 마감 2026-09-04</td></tr>
+          <tr><td>제출 동의</td><td>소재는 직접 제작 또는 적절히 라이선스</td></tr>
+        </table>
+        <h3>AI (최소)</h3>
+        <p>합법수 점수: 모서리 ≫ 아이템 칸 > 뒤집기 수 > C/X 패널티. 동점 랜덤.</p>
+      </section>
+
+      <section id="scope">
+        <h2>9. 스코프·구현 단계</h2>
+        <div class="grid-2">
+          <div class="card">
+            <h4>Must / Should / Cut</h4>
+            <p><span class="pill must">Must</span> 오셀로+소환+머지, 전투·전멸 승패, 아이템 4종, AI, QOL, 3화면, 용량</p>
+            <p style="margin-top:8px"><span class="pill should">Should</span> 보호막·무적, SFX, AI 다듬기</p>
+            <p style="margin-top:8px"><span class="pill cut">Cut</span> BGM, 메타 진행, 로컬 2인</p>
+          </div>
+          <div class="card">
+            <h4>개발 단계 (PHASES.md)</h4>
+            <p><span class="pill phase">1</span> 화면 배치 + 오셀로 플레이 (현재)</p>
+            <p style="margin-top:8px"><span class="pill phase">2</span> 유닛 소환·머지·전투 HP</p>
+            <p style="margin-top:8px"><span class="pill phase">3</span> 아이템·타겟팅·승패·옵션</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="refs">
+        <h2>10. 참고 파일</h2>
+        <table>
+          <tr><th>파일</th><th>역할</th></tr>
+          <tr><td><code>3.최종명세.md</code></td><td>규칙·수치 원본</td></tr>
+          <tr><td><code>ingame_mockup.html</code></td><td>인게임 UI 비율·팀색 샘플</td></tr>
+          <tr><td><code>ingame_mockup.png</code></td><td>분위기 참고 (빌드 미포함)</td></tr>
+          <tr><td><code>gel_reversi/</code></td><td>Raylib 구현 (Gel Reversi)</td></tr>
+          <tr><td><code>gel_reversi/PHASES.md</code></td><td>구현 단계</td></tr>
+          <tr><td><code>1.기획.md</code> / <code>2.기획_보완질문.md</code></td><td>초기 기획·답변</td></tr>
+        </table>
+        <p class="foot">이 HTML은 기획·목업·명세를 한데 모은 읽기용 매뉴얼입니다. 수치 충돌 시 <code>3.최종명세.md</code>를 우선합니다.</p>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

@@ -11,10 +11,12 @@
             "id": "67d3675a35142287",
             "type": "leaf",
             "state": {
-              "type": "empty",
-              "state": {},
-              "icon": "lucide-file",
-              "title": "새 탭"
+              "type": "image",
+              "state": {
+                "file": "ingame_mockup.png"
+              },
+              "icon": "lucide-image",
+              "title": "ingame_mockup"
             }
           }
         ]
@@ -182,5 +184,12 @@
     }
   },
   "active": "67d3675a35142287",
-  "lastOpenFiles": []
+  "lastOpenFiles": [
+    "3.최종명세.md",
+    "ingame_mockup.png",
+    "2.기획_보완질문.md",
+    "1.기획.md",
+    "gel_reversi/slime_evolution_native.png",
+    "gel_reversi/slime_evolution_native_v1.png"
+  ]
 }

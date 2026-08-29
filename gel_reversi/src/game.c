@@ -1,8 +1,10 @@
 #include "game.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 static const int DR[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
 static const int DC[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
@@ -15,15 +17,71 @@ static const float COMBAT_GAP = 0.55f;
 static const float COMBAT_ATK_DUR = 0.42f;
 static const float COMBAT_HIT_DUR = 0.50f;
 static const float COMBAT_DEATH_DUR = 0.58f;
+static const float COMBAT_STUN_SKIP_DUR = 0.55f;
 static const float SUMMON_FLY_DUR = 0.48f;
 static const float SUMMON_FLY_STAGGER = 0.05f;
+static const float SHIELD_FX_DUR = 0.85f;
+static const float LVUP_FX_DUR = 1.0f;
+static const float HEAL_FX_DUR = 0.75f;
+static const float POISON_TICK_FX_DUR = 0.70f;
 static const int LAYOUT_SOFT_CAP = 4; /* beyond this, allow tighter / overlap */
+
+/* Dev: number keys 1-7 grant items to first alive player unit. Set 0 before release. */
+#ifndef DEBUG_ITEMS
+#define DEBUG_ITEMS 1
+#endif
+
+enum {
+    SLIME_COLOR_NORMAL = 0,
+    SLIME_COLOR_POISON = 1,
+    SLIME_COLOR_GOLD = 2
+};
 
 static void BeginSummonFly(Game *g);
 static int UpdateSummonFly(Game *g);
 static void DrawSummonFlies(const Game *g);
 static void UnitDisplayPos(int side_idx, int order, int count, int *out_x, int *out_y);
 static void LayoutByLevelCenterOut(const int *levels, const int *seqs, int n, int *out_slot);
+static void RefreshItemMarks(Game *g);
+static void CollectItemPickup(Game *g, int r, int c, int flip_dir);
+static int ApplyDamage(Unit *u, int dmg);
+static void TickUnitFx(Game *g, float dt);
+static void TickBoardEdgeFx(Game *g, float dt);
+static void DrawReversiWinBonusVfx(const Game *g);
+static void DrawReversiWinBonusBanner(const Game *g);
+static void SetUnitStats(Unit *u, int level);
+static void ReseedGameRng(void);
+static void ShuffleInts(int *arr, int n);
+static void CalcLv6MergeGain(int hp, int max_hp, int incoming_lv, int *hp_gain, int *shield_gain);
+static void DrawItemPictogram(ItemId type, int cx, int cy, float s, float alpha);
+
+static int SlimeShowsPoisonTint(const Game *g, int side_idx, int lane, uint8_t items)
+{
+    int i;
+
+    if (!(items & ITEM_MASK_POISON))
+        return 0;
+    if (g->combat_queue_n <= 0)
+        return 1;
+    /* Keep purple tint through the lunge; hide once the strike leaves COMBAT_ATTACK */
+    if (g->combat_phase == COMBAT_ATTACK &&
+        g->combat_atk_side == side_idx && g->combat_atk_lane == lane)
+        return 1;
+    for (i = 0; i < g->combat_queue_i; i++) {
+        if (g->combat_queue_side[i] == side_idx && g->combat_queue_lane[i] == lane)
+            return 0;
+    }
+    return 1;
+}
+
+static int SlimeBodyColorMode(const Game *g, int side_idx, int lane, int invuln, uint8_t items)
+{
+    if (invuln)
+        return SLIME_COLOR_GOLD;
+    if (SlimeShowsPoisonTint(g, side_idx, lane, items))
+        return SLIME_COLOR_POISON;
+    return SLIME_COLOR_NORMAL;
+}
 
 /* Level 1..6 (index 0 unused) */
 static const int UNIT_HP[UNIT_LV_MAX + 1]  = { 0, 24, 42, 66, 96, 132, 180 };
@@ -46,6 +104,63 @@ static const Color COL_TEAM_E_HI = { 255, 200, 230, 255 };
 static const Color COL_TEAM_E_SH = { 170, 50, 110, 255 };
 static const Color COL_LEAF      = { 90, 180, 90, 255 };
 static const Color COL_LEAF_DK   = { 40, 100, 50, 255 };
+static const Color COL_GOLD_BODY = { 236, 190, 64, 255 };
+static const Color COL_GOLD_HI   = { 255, 236, 150, 255 };
+static const Color COL_GOLD_SH   = { 160, 110, 28, 255 };
+static const Color COL_POISON_TX = { 180, 80, 220, 255 };
+static const Color COL_POISON_BODY = { 178, 88, 218, 255 };
+static const Color COL_POISON_HI = { 210, 145, 238, 255 };
+static const Color COL_POISON_SH = { 140, 68, 188, 255 };
+static const Color COL_HEAL_TX   = { 80, 220, 120, 255 };
+
+static void DrawShieldBubbleBehind(int cx, int cy, float alpha, int ox, int oy)
+{
+    Color fill = Fade((Color){ 170, 225, 255, 255 }, 0.38f * alpha);
+    Color ring_o = Fade((Color){ 100, 195, 255, 255 }, 0.50f * alpha);
+    Color ring_i = Fade((Color){ 230, 250, 255, 255 }, 0.42f * alpha);
+
+    DrawEllipse(cx + ox, cy + oy - 4, 24, 18, fill);
+    DrawEllipseLines(cx + ox, cy + oy - 4, 26, 20, ring_o);
+    DrawEllipseLines(cx + ox, cy + oy - 4, 22, 17, ring_i);
+    DrawEllipseLines(cx + ox, cy + oy - 4, 18, 14, Fade(ring_o, 0.55f * alpha));
+}
+
+static void DrawSlimeItemIconsOverlay(int cx, int cy, int level, float alpha, int ox, int oy,
+                                      uint8_t items)
+{
+    if (alpha <= 0.2f)
+        return;
+
+    if ((items & ITEM_MASK_AOE) || (items & ITEM_MASK_STUN)) {
+        int by = cy + oy - 30 - level * 2;
+        float bob = sinf((float)GetTime() * 5.0f) * 2.0f;
+        int has_aoe = (items & ITEM_MASK_AOE) != 0;
+        int has_stun = (items & ITEM_MASK_STUN) != 0;
+        int split = (has_aoe && has_stun) ? 10 : 0;
+        if (has_aoe)
+            DrawItemPictogram(ITEM_AOE, cx + ox + split, by + (int)bob, 0.9f, alpha);
+        if (has_stun)
+            DrawItemPictogram(ITEM_STUN, cx + ox - split, by + (int)bob, 0.85f, alpha);
+    }
+
+    if (items & ITEM_MASK_HEAL) {
+        char msg[8];
+        sprintf(msg, "+%d", HEAL_AMOUNT);
+        DrawText(msg, cx + ox + 18, cy + oy - 8, 12, Fade(COL_HEAL_TX, 0.85f * alpha));
+    }
+}
+
+/* Classic Othello square weights: corners high, X/C squares low (AI only). */
+static const int POS_WEIGHT[BOARD_N][BOARD_N] = {
+    { 120, -20,  20,   5,   5,  20, -20, 120 },
+    { -20, -40,  -5,  -5,  -5,  -5, -40, -20 },
+    {  20,  -5,  15,   3,   3,  15,  -5,  20 },
+    {   5,  -5,   3,   3,   3,   3,  -5,   5 },
+    {   5,  -5,   3,   3,   3,   3,  -5,   5 },
+    {  20,  -5,  15,   3,   3,  15,  -5,  20 },
+    { -20, -40,  -5,  -5,  -5,  -5, -40, -20 },
+    { 120, -20,  20,   5,   5,  20, -20, 120 }
+};
 
 static int InBoard(int r, int c)
 {
@@ -118,6 +233,65 @@ static int SideIndex(Cell side)
     return side == CELL_PLAYER ? 0 : 1;
 }
 
+static int TeamLevelSum(const Game *g, int si)
+{
+    int sum = 0;
+    int lane;
+
+    for (lane = 0; lane < LANE_N; lane++) {
+        const Unit *u = &g->lanes[si][lane];
+        if (u->alive)
+            sum += u->level;
+    }
+    return sum;
+}
+
+static int ReversiWinBonusAtk(const Game *g, int si)
+{
+    int raw, bonus;
+
+    if (!g->residual_combat || g->board_edge_stone_wi < 0 || si != g->board_edge_stone_wi)
+        return 0;
+    raw = TeamLevelSum(g, 1 - si) - TeamLevelSum(g, si);
+    bonus = raw * BOARD_EDGE_ATK_PER_LEVEL;
+    if (bonus < BOARD_EDGE_ATK_MIN)
+        bonus = BOARD_EDGE_ATK_MIN;
+    return bonus;
+}
+
+static int ReversiWinBonusActiveSide(const Game *g)
+{
+    if (!g->residual_combat || g->board_edge_stone_wi < 0)
+        return -1;
+    return g->board_edge_stone_wi;
+}
+
+static int TeamAtkBonus(const Game *g, int si)
+{
+    if (!g->residual_combat || si < 0 || si > 1)
+        return 0;
+    return ReversiWinBonusAtk(g, si);
+}
+
+static int EffectiveAtk(const Game *g, int si, const Unit *u)
+{
+    if (!u)
+        return 0;
+    return u->atk + TeamAtkBonus(g, si);
+}
+
+static void InitReversiWinBonus(Game *g)
+{
+    g->board_edge_stone_wi = -1;
+    g->board_edge_fx_t = 0.0f;
+
+    CountStones(g);
+    if (g->player_stones > g->enemy_stones)
+        g->board_edge_stone_wi = 0;
+    else if (g->enemy_stones > g->player_stones)
+        g->board_edge_stone_wi = 1;
+}
+
 static void CountUnits(Game *g)
 {
     int lane;
@@ -136,9 +310,19 @@ static void ClearLanes(Game *g)
     g->player_units = 0;
     g->enemy_units = 0;
     memset(g->pending_lv, 0, sizeof(g->pending_lv));
+    memset(g->pending_item, 0, sizeof(g->pending_item));
+    g->item_mark_n = 0;
+    memset(g->item_marks, 0, sizeof(g->item_marks));
+    memset(g->shield_fx_t, 0, sizeof(g->shield_fx_t));
+    memset(g->lvup_fx_t, 0, sizeof(g->lvup_fx_t));
+    memset(g->heal_fx_t, 0, sizeof(g->heal_fx_t));
+    memset(g->poison_tick_fx_t, 0, sizeof(g->poison_tick_fx_t));
     g->do_summon = 0;
     g->residual_combat = 0;
+    g->combat_fast_resolve = 0;
     g->combat_timer = 0;
+    g->board_edge_stone_wi = -1;
+    g->board_edge_fx_t = 0.0f;
     g->combat_phase = COMBAT_IDLE;
     g->combat_next = COMBAT_NEXT_NONE;
     g->combat_anim_t = 0;
@@ -148,7 +332,562 @@ static void ClearLanes(Game *g)
     g->combat_tgt_side = g->combat_tgt_lane = -1;
     g->combat_strike_dmg = 0;
     g->combat_tgt_hp_before = 0;
+    g->combat_splash_n = 0;
+    g->combat_blocked = 0;
 }
+
+static unsigned ItemTypeToMask(ItemId type)
+{
+    switch (type) {
+    case ITEM_POISON: return ITEM_MASK_POISON;
+    case ITEM_STUN:   return ITEM_MASK_STUN;
+    case ITEM_AOE:    return ITEM_MASK_AOE;
+    case ITEM_LVUP:   return ITEM_MASK_LVUP;
+    case ITEM_SHIELD: return ITEM_MASK_SHIELD;
+    case ITEM_INVULN: return ITEM_MASK_INVULN;
+    case ITEM_HEAL:   return ITEM_MASK_HEAL;
+    default: return 0;
+    }
+}
+
+/* Returns actual HP lost (0 if fully blocked / shielded). */
+static int ApplyDamage(Unit *u, int dmg)
+{
+    int absorbed;
+    if (!u || !u->alive || dmg <= 0) return 0;
+    if (u->invuln) {
+        u->invuln = 0;
+        return 0;
+    }
+    if (u->shield > 0) {
+        absorbed = dmg < u->shield ? dmg : u->shield;
+        u->shield -= absorbed;
+        dmg -= absorbed;
+        if (u->shield < 0) u->shield = 0;
+    }
+    if (dmg <= 0) return 0;
+    u->hp -= dmg;
+    return dmg;
+}
+
+static void ApplyHeal(Unit *u, int amount)
+{
+    if (!u || !u->alive || amount <= 0) return;
+    u->hp += amount;
+    if (u->hp > u->max_hp) u->hp = u->max_hp;
+}
+
+enum {
+    ITEM_SPAWN_COMMON = 0,
+    ITEM_SPAWN_UNCOMMON = 1,
+    ITEM_SPAWN_RARE = 2
+};
+
+static int ItemSpawnTier(ItemId id)
+{
+    switch (id) {
+    case ITEM_POISON:
+    case ITEM_STUN:
+    case ITEM_SHIELD:
+        return ITEM_SPAWN_COMMON;
+    case ITEM_AOE:
+    case ITEM_HEAL:
+        return ITEM_SPAWN_UNCOMMON;
+    case ITEM_INVULN:
+    case ITEM_LVUP:
+        return ITEM_SPAWN_RARE;
+    default:
+        return ITEM_SPAWN_COMMON;
+    }
+}
+
+static int ItemSpawnWeight(ItemId id)
+{
+    switch (id) {
+    case ITEM_POISON: return 22;
+    case ITEM_STUN:   return 22;
+    case ITEM_SHIELD: return 18;
+    case ITEM_AOE:    return 14;
+    case ITEM_HEAL:   return 16;
+    case ITEM_INVULN: return 8;
+    case ITEM_LVUP:   return 10;
+    default:          return 0;
+    }
+}
+
+static int MaxFlipsInLane(const Game *g, Cell side, int lane)
+{
+    int r, c, best = 0;
+    for (r = 0; r < BOARD_N; r++) {
+        for (c = 0; c < BOARD_N; c++) {
+            int flips;
+            if (!IsLegalMove(g->board, r, c, side)) continue;
+            flips = CountFlipsDir(g->board, r, c, lane, side);
+            if (flips > best) best = flips;
+        }
+    }
+    return best;
+}
+
+static int LaneLvupViable(const Game *g, Cell side, int lane)
+{
+    int si = SideIndex(side);
+    const Unit *u = &g->lanes[si][lane];
+    int max_flip = MaxFlipsInLane(g, side, lane);
+    int without, incoming, with;
+
+    if (max_flip <= 0) return 0;
+    if (max_flip > UNIT_LV_MAX) max_flip = UNIT_LV_MAX;
+
+    if (u->alive) {
+        if (u->level >= UNIT_LV_MAX) return 0;
+        without = u->level + max_flip;
+        if (without > UNIT_LV_MAX) without = UNIT_LV_MAX;
+        incoming = max_flip + 1;
+        if (incoming > UNIT_LV_MAX) incoming = UNIT_LV_MAX;
+        with = u->level + incoming;
+        if (with > UNIT_LV_MAX) with = UNIT_LV_MAX;
+        return with > without;
+    }
+    return max_flip < UNIT_LV_MAX;
+}
+
+static ItemId RollItemTypeForLane(const Game *g, Cell side, int lane)
+{
+    ItemId ids[ITEM_COUNT];
+    int weights[ITEM_COUNT];
+    int n = 0;
+    int total = 0;
+    int roll, acc, i;
+    int si = SideIndex(side);
+    const Unit *u = &g->lanes[si][lane];
+
+#define ADD_ITEM(id) do { \
+        ids[n] = (id); \
+        weights[n] = ItemSpawnWeight(id); \
+        total += weights[n]; \
+        n++; \
+    } while (0)
+
+    ADD_ITEM(ITEM_POISON);
+    ADD_ITEM(ITEM_STUN);
+    ADD_ITEM(ITEM_SHIELD);
+    ADD_ITEM(ITEM_AOE);
+    if (u->alive) ADD_ITEM(ITEM_HEAL);
+    ADD_ITEM(ITEM_INVULN);
+    if (LaneLvupViable(g, side, lane)) ADD_ITEM(ITEM_LVUP);
+
+#undef ADD_ITEM
+
+    if (n <= 0 || total <= 0) return ITEM_NONE;
+    roll = GetRandomValue(1, total);
+    acc = 0;
+    for (i = 0; i < n; i++) {
+        acc += weights[i];
+        if (roll <= acc) return ids[i];
+    }
+    return ids[n - 1];
+}
+
+static void ReseedGameRng(void)
+{
+    static unsigned int game_seq = 0;
+    unsigned int seed = (unsigned int)time(NULL);
+
+    game_seq++;
+    seed ^= game_seq * 2654435761u;
+    seed ^= (unsigned int)((uintptr_t)&seed);
+    seed ^= (unsigned int)(GetTime() * 1000000.0);
+    SetRandomSeed(seed);
+}
+
+static void ShuffleInts(int *arr, int n)
+{
+    int i;
+    for (i = n - 1; i > 0; i--) {
+        int j = GetRandomValue(0, i);
+        int tmp = arr[i];
+        arr[i] = arr[j];
+        arr[j] = tmp;
+    }
+}
+
+typedef struct {
+    int r, c;
+} MarkCand;
+
+static int CollectLaneCandidates(const Game *g, Cell side, int lane, MarkCand *out, int max_n)
+{
+    int r, c, n = 0;
+    /* Only stones that can be flipped in this direction (not empty placement cells). */
+    for (r = 0; r < BOARD_N; r++) {
+        for (c = 0; c < BOARD_N; c++) {
+            int flips, k, nr, nc;
+            if (!IsLegalMove(g->board, r, c, side)) continue;
+            flips = CountFlipsDir(g->board, r, c, lane, side);
+            if (flips <= 0) continue;
+            nr = r + DR[lane];
+            nc = c + DC[lane];
+            for (k = 0; k < flips; k++) {
+                if (n < max_n) {
+                    out[n].r = nr;
+                    out[n].c = nc;
+                    n++;
+                }
+                nr += DR[lane];
+                nc += DC[lane];
+            }
+        }
+    }
+    return n;
+}
+
+static void RefreshItemMarks(Game *g)
+{
+    Cell side = g->current;
+    MarkCand chosen[LANE_N];
+    ItemId types[LANE_N];
+    int lanes_ok[LANE_N];
+    int lane_order[LANE_N];
+    int n_ok = 0;
+    int lane, li, i, j;
+
+    g->item_mark_n = 0;
+    memset(g->item_marks, 0, sizeof(g->item_marks));
+    if (g->board_over || g->residual_combat) return;
+
+    for (lane = 0; lane < LANE_N; lane++)
+        lane_order[lane] = lane;
+    ShuffleInts(lane_order, LANE_N);
+
+    for (li = 0; li < LANE_N; li++) {
+        MarkCand cands[64];
+        int cn;
+        MarkCand pick;
+        ItemId type;
+
+        lane = lane_order[li];
+
+        /* Skip lanes with no flips this turn */
+        if (MaxFlipsInLane(g, side, lane) <= 0) continue;
+
+        cn = CollectLaneCandidates(g, side, lane, cands, 64);
+        if (cn <= 0) continue;
+        pick = cands[GetRandomValue(0, cn - 1)];
+        if (GetRandomValue(1, 100) > ITEM_MARK_CHANCE) continue;
+        type = RollItemTypeForLane(g, side, lane);
+        if (type == ITEM_NONE) continue;
+        chosen[n_ok] = pick;
+        types[n_ok] = type;
+        lanes_ok[n_ok] = lane;
+        n_ok++;
+    }
+
+    /* Cap at 2: drop lowest item-tier marks first (Common before Rare) */
+    while (n_ok > MAX_ITEM_MARKS) {
+        int min_tier = 999;
+        int tie_n = 0;
+        int tie_idx[LANE_N];
+        int rm;
+        int tier_i;
+
+        for (i = 0; i < n_ok; i++) {
+            tier_i = ItemSpawnTier(types[i]);
+            if (tier_i < min_tier)
+                min_tier = tier_i;
+        }
+        for (i = 0; i < n_ok; i++) {
+            if (ItemSpawnTier(types[i]) == min_tier)
+                tie_idx[tie_n++] = i;
+        }
+        rm = tie_idx[GetRandomValue(0, tie_n - 1)];
+        for (j = rm; j < n_ok - 1; j++) {
+            chosen[j] = chosen[j + 1];
+            types[j] = types[j + 1];
+            lanes_ok[j] = lanes_ok[j + 1];
+        }
+        n_ok--;
+    }
+
+    for (i = 0; i < n_ok; i++) {
+        ItemMark *m;
+        int dup = 0;
+        int k;
+        /* One mark per board cell (same stone must not bind two spawn lanes) */
+        for (k = 0; k < g->item_mark_n; k++) {
+            if (g->item_marks[k].active &&
+                g->item_marks[k].r == chosen[i].r &&
+                g->item_marks[k].c == chosen[i].c) {
+                dup = 1;
+                break;
+            }
+        }
+        if (dup) continue;
+        m = &g->item_marks[g->item_mark_n++];
+        m->active = 1;
+        m->r = chosen[i].r;
+        m->c = chosen[i].c;
+        m->lane = lanes_ok[i];
+        m->type = types[i];
+    }
+}
+
+/* flip_dir: direction that flipped this stone (-1 = placement cell / unknown).
+ * Items always attach to the summon lane that actually flipped the mark. */
+static void CollectItemPickup(Game *g, int r, int c, int flip_dir)
+{
+    int i;
+    for (i = 0; i < g->item_mark_n; i++) {
+        ItemMark *m = &g->item_marks[i];
+        int dest;
+        if (!m->active) continue;
+        if (m->r != r || m->c != c) continue;
+        dest = flip_dir;
+        if (dest < 0 || dest >= LANE_N) dest = m->lane;
+        if (dest >= 0 && dest < LANE_N)
+            g->pending_item[dest] |= (uint8_t)ItemTypeToMask(m->type);
+        m->active = 0;
+    }
+}
+
+static void PreviewHoverPickup(const Game *g, int r, int c, Cell side, uint8_t out_item[LANE_N])
+{
+    int d, k, i;
+    int si = SideIndex(side);
+
+    memset(out_item, 0, LANE_N * sizeof(uint8_t));
+
+    for (i = 0; i < g->item_mark_n; i++) {
+        const ItemMark *m = &g->item_marks[i];
+        int dest;
+        if (!m->active) continue;
+        if (m->r != r || m->c != c) continue;
+        dest = m->lane;
+        if (dest >= 0 && dest < LANE_N)
+            out_item[dest] |= (uint8_t)ItemTypeToMask(m->type);
+    }
+
+    for (d = 0; d < LANE_N; d++) {
+        int flips = CountFlipsDir(g->board, r, c, d, side);
+        int nr = r + DR[d];
+        int nc = c + DC[d];
+        if (flips <= 0) continue;
+        for (k = 0; k < flips; k++) {
+            for (i = 0; i < g->item_mark_n; i++) {
+                const ItemMark *m = &g->item_marks[i];
+                if (!m->active) continue;
+                if (m->r != nr || m->c != nc) continue;
+                out_item[d] |= (uint8_t)ItemTypeToMask(m->type);
+            }
+            nr += DR[d];
+            nc += DC[d];
+        }
+    }
+
+    for (d = 0; d < LANE_N; d++) {
+        if ((out_item[d] & ITEM_MASK_HEAL) && !g->lanes[si][d].alive)
+            out_item[d] &= (uint8_t)~ITEM_MASK_HEAL;
+    }
+}
+
+static void TickUnitFx(Game *g, float dt)
+{
+    int s, lane;
+    for (s = 0; s < 2; s++) {
+        for (lane = 0; lane < LANE_N; lane++) {
+            if (g->shield_fx_t[s][lane] > 0) {
+                g->shield_fx_t[s][lane] -= dt;
+                if (g->shield_fx_t[s][lane] < 0) g->shield_fx_t[s][lane] = 0;
+            }
+            if (g->lvup_fx_t[s][lane] > 0) {
+                g->lvup_fx_t[s][lane] -= dt;
+                if (g->lvup_fx_t[s][lane] < 0) g->lvup_fx_t[s][lane] = 0;
+            }
+            if (g->heal_fx_t[s][lane] > 0) {
+                g->heal_fx_t[s][lane] -= dt;
+                if (g->heal_fx_t[s][lane] < 0) g->heal_fx_t[s][lane] = 0;
+            }
+            if (g->poison_tick_fx_t[s][lane] > 0) {
+                g->poison_tick_fx_t[s][lane] -= dt;
+                if (g->poison_tick_fx_t[s][lane] < 0) g->poison_tick_fx_t[s][lane] = 0;
+            }
+        }
+    }
+}
+
+static void ApplyLaneItems(Game *g, int si, int lane, uint8_t mask, int merge_heal_fx)
+{
+    Unit *u = &g->lanes[si][lane];
+    if (!u->alive || mask == 0) return;
+
+    if (mask & ITEM_MASK_SHIELD) {
+        u->shield = SHIELD_AMOUNT;
+        g->shield_fx_t[si][lane] = SHIELD_FX_DUR;
+    }
+    if (mask & ITEM_MASK_HEAL) {
+        if (merge_heal_fx) {
+            ApplyHeal(u, HEAL_AMOUNT);
+            g->heal_fx_t[si][lane] = HEAL_FX_DUR;
+        }
+    }
+    if (mask & ITEM_MASK_INVULN)
+        u->invuln = 1;
+    if (mask & ITEM_MASK_POISON)
+        u->items |= ITEM_MASK_POISON;
+    if (mask & ITEM_MASK_STUN)
+        u->items |= ITEM_MASK_STUN;
+    if (mask & ITEM_MASK_AOE)
+        u->items |= ITEM_MASK_AOE;
+}
+
+#if DEBUG_ITEMS
+/* First alive player unit by spawn order; -1 if none. */
+static int DebugFirstPlayerLane(const Game *g)
+{
+    int best = -1;
+    int best_seq = 0;
+    int lane;
+    for (lane = 0; lane < LANE_N; lane++) {
+        const Unit *u = &g->lanes[0][lane];
+        if (!u->alive) continue;
+        if (best < 0 || u->spawn_seq < best_seq) {
+            best = lane;
+            best_seq = u->spawn_seq;
+        }
+    }
+    return best;
+}
+
+static void DebugSpawnMarkOnStone(Game *g, ItemId type, int prefer_lane)
+{
+    MarkCand cands[64];
+    int cn = 0;
+    int lane = prefer_lane;
+    int pick_i, i;
+    ItemMark *slot = NULL;
+    Cell side = g->current;
+
+    if (lane >= 0 && lane < LANE_N)
+        cn = CollectLaneCandidates(g, side, lane, cands, 64);
+    if (cn <= 0) {
+        for (lane = 0; lane < LANE_N; lane++) {
+            if (MaxFlipsInLane(g, side, lane) <= 0) continue;
+            cn = CollectLaneCandidates(g, side, lane, cands, 64);
+            if (cn > 0) break;
+        }
+    }
+    if (cn <= 0) {
+        /* Fallback: any occupied stone so hotkey icon is always visible */
+        int r, c;
+        cn = 0;
+        lane = (prefer_lane >= 0) ? prefer_lane : 0;
+        for (r = 0; r < BOARD_N && cn < 64; r++) {
+            for (c = 0; c < BOARD_N && cn < 64; c++) {
+                if (g->board[r][c] == CELL_EMPTY) continue;
+                cands[cn].r = r;
+                cands[cn].c = c;
+                cn++;
+            }
+        }
+    }
+    if (cn <= 0) return;
+
+    /* Prefer a stone that does not already have an active mark */
+    pick_i = GetRandomValue(0, cn - 1);
+    for (i = 0; i < cn; i++) {
+        int idx = (pick_i + i) % cn;
+        int taken = 0;
+        int mi;
+        for (mi = 0; mi < g->item_mark_n; mi++) {
+            if (g->item_marks[mi].active &&
+                g->item_marks[mi].r == cands[idx].r &&
+                g->item_marks[mi].c == cands[idx].c) {
+                taken = 1;
+                break;
+            }
+        }
+        if (!taken) {
+            pick_i = idx;
+            break;
+        }
+    }
+
+    for (i = 0; i < g->item_mark_n; i++) {
+        if (!g->item_marks[i].active) {
+            slot = &g->item_marks[i];
+            break;
+        }
+    }
+    if (!slot) {
+        if (g->item_mark_n < MAX_ITEM_MARKS) {
+            slot = &g->item_marks[g->item_mark_n++];
+        } else {
+            slot = &g->item_marks[0]; /* overwrite oldest */
+        }
+    }
+
+    slot->active = 1;
+    slot->r = cands[pick_i].r;
+    slot->c = cands[pick_i].c;
+    slot->lane = lane;
+    slot->type = type;
+}
+
+static void DebugGrantItem(Game *g, ItemId type)
+{
+    int lane = DebugFirstPlayerLane(g);
+    Unit *u;
+    if (lane < 0) return;
+    u = &g->lanes[0][lane];
+
+    switch (type) {
+    case ITEM_POISON:
+        ApplyLaneItems(g, 0, lane, ITEM_MASK_POISON, 0);
+        break;
+    case ITEM_STUN:
+        ApplyLaneItems(g, 0, lane, ITEM_MASK_STUN, 0);
+        break;
+    case ITEM_AOE:
+        ApplyLaneItems(g, 0, lane, ITEM_MASK_AOE, 0);
+        break;
+    case ITEM_LVUP:
+        if (u->level < UNIT_LV_MAX) {
+            int dmg = u->max_hp - u->hp;
+            SetUnitStats(u, u->level + 1);
+            u->hp = u->max_hp - dmg;
+            if (u->hp < 1) u->hp = 1;
+            g->lvup_fx_t[0][lane] = LVUP_FX_DUR;
+        }
+        break;
+    case ITEM_SHIELD:
+        ApplyLaneItems(g, 0, lane, ITEM_MASK_SHIELD, 0);
+        break;
+    case ITEM_INVULN:
+        ApplyLaneItems(g, 0, lane, ITEM_MASK_INVULN, 0);
+        break;
+    case ITEM_HEAL:
+        ApplyLaneItems(g, 0, lane, ITEM_MASK_HEAL, 0);
+        break;
+    default:
+        break;
+    }
+    DebugSpawnMarkOnStone(g, type, lane);
+    CountUnits(g);
+}
+
+static void DebugHandleItemHotkeys(Game *g)
+{
+    if (g->scene != SCENE_GAME) return;
+    if (g->animating || g->combat_phase != COMBAT_IDLE) return;
+    if (IsKeyPressed(KEY_ONE))   DebugGrantItem(g, ITEM_POISON);
+    if (IsKeyPressed(KEY_TWO))   DebugGrantItem(g, ITEM_STUN);
+    if (IsKeyPressed(KEY_THREE)) DebugGrantItem(g, ITEM_AOE);
+    if (IsKeyPressed(KEY_FOUR))  DebugGrantItem(g, ITEM_LVUP);
+    if (IsKeyPressed(KEY_FIVE))  DebugGrantItem(g, ITEM_SHIELD);
+    if (IsKeyPressed(KEY_SIX))   DebugGrantItem(g, ITEM_INVULN);
+    if (IsKeyPressed(KEY_SEVEN)) DebugGrantItem(g, ITEM_HEAL);
+}
+#endif
 
 static void SetUnitStats(Unit *u, int level)
 {
@@ -159,23 +898,66 @@ static void SetUnitStats(Unit *u, int level)
     u->atk = UNIT_ATK[level];
 }
 
+static void CalcLv6MergeGain(int hp, int max_hp, int incoming_lv, int *hp_gain, int *shield_gain)
+{
+    int heal, new_hp;
+
+    if (incoming_lv < 1) {
+        *hp_gain = 0;
+        *shield_gain = 0;
+        return;
+    }
+    if (incoming_lv > UNIT_LV_MAX) incoming_lv = UNIT_LV_MAX;
+    heal = UNIT_HP[incoming_lv];
+    new_hp = hp + heal;
+    if (new_hp > max_hp) {
+        *hp_gain = max_hp - hp;
+        *shield_gain = new_hp - max_hp;
+    } else {
+        *hp_gain = heal;
+        *shield_gain = 0;
+    }
+}
+
 static void SummonOrMerge(Game *g, Cell side, int lane, int level)
 {
     Unit *u;
     int si = SideIndex(side);
-    if (level < 1) return;
-    if (level > UNIT_LV_MAX) level = UNIT_LV_MAX;
+    uint8_t mask = g->pending_item[lane];
+    int old_shield = 0;
+    int old_invuln = 0;
+    int old_stunned = 0;
+    int old_poisoned = 0;
+    uint8_t old_items = 0;
+    int had_unit = 0;
+    int absorb_shield = 0;
+
+    if (level < 1 && mask == 0) return;
+    if (level < 1) level = 0;
+
     u = &g->lanes[si][lane];
+
+    /* LVUP applies to incoming summon level before merge */
+    if ((mask & ITEM_MASK_LVUP) && level > 0) {
+        level += 1;
+        if (level > UNIT_LV_MAX) level = UNIT_LV_MAX;
+    }
     if (u->alive) {
-        /* Already Lv6: absorb incoming as HP; overflow raises max_hp. */
+        had_unit = 1;
+        old_shield = u->shield;
+        old_invuln = u->invuln;
+        old_stunned = u->stunned;
+        old_poisoned = u->poisoned;
+        old_items = u->items;
+
         if (u->level >= UNIT_LV_MAX) {
-            int heal = UNIT_HP[level];
-            u->hp += heal;
-            if (u->hp > u->max_hp)
-                u->max_hp = u->hp;
-            return;
-        }
-        {
+            if (level > 0) {
+                int hp_gain, shield_gain;
+                CalcLv6MergeGain(u->hp, u->max_hp, level, &hp_gain, &shield_gain);
+                u->hp += hp_gain;
+                absorb_shield = shield_gain;
+            }
+        } else if (level > 0) {
             int damage = u->max_hp - u->hp;
             int new_lv = u->level + level;
             if (new_lv > UNIT_LV_MAX) new_lv = UNIT_LV_MAX;
@@ -183,12 +965,40 @@ static void SummonOrMerge(Game *g, Cell side, int lane, int level)
             u->hp = u->max_hp - damage;
             if (u->hp < 1) u->hp = 1;
         }
-    } else {
+    } else if (level > 0) {
         memset(u, 0, sizeof(*u));
         u->alive = 1;
         SetUnitStats(u, level);
         u->hp = u->max_hp;
         u->spawn_seq = g->spawn_counter++;
+    } else if (mask == 0) {
+        return;
+    } else {
+        /* Item with no flips on this lane and no unit: nowhere to attach */
+        return;
+    }
+
+    if (mask & ITEM_MASK_LVUP)
+        g->lvup_fx_t[si][lane] = LVUP_FX_DUR;
+
+    /* Merge item inheritance */
+    if (had_unit) {
+        u->items = (uint8_t)(old_items | (mask & ITEM_MASK_ATTACH));
+        u->shield = old_shield;
+        u->invuln = old_invuln;
+        u->stunned = old_stunned;
+        u->poisoned = old_poisoned;
+    }
+    ApplyLaneItems(g, si, lane, mask, had_unit);
+    if (had_unit && (mask & ITEM_MASK_SHIELD)) {
+        /* ApplyLaneItems sets shield to 20; keep max with prior */
+        if (old_shield > u->shield) u->shield = old_shield;
+    }
+    if (had_unit && old_invuln)
+        u->invuln = 1;
+    if (absorb_shield > 0) {
+        u->shield += absorb_shield;
+        g->shield_fx_t[si][lane] = SHIELD_FX_DUR;
     }
 }
 
@@ -196,10 +1006,11 @@ static void ApplySummon(Game *g, Cell side)
 {
     int d;
     for (d = 0; d < LANE_N; d++) {
-        if (g->pending_lv[d] > 0)
+        if (g->pending_lv[d] > 0 || g->pending_item[d] != 0)
             SummonOrMerge(g, side, d, g->pending_lv[d]);
     }
     memset(g->pending_lv, 0, sizeof(g->pending_lv));
+    memset(g->pending_item, 0, sizeof(g->pending_item));
     CountUnits(g);
 }
 
@@ -231,18 +1042,30 @@ static int TryEndByWipeout(Game *g)
     return 0;
 }
 
-static Unit *PickTarget(Game *g, Cell attacker_side)
+static Unit *PickTarget(Game *g, Cell attacker_side, const Unit *atk)
 {
     int si = SideIndex(Opponent(attacker_side));
     Unit *best = NULL;
     int lane;
+    int high_hp_prio = atk && atk->alive &&
+        ((atk->items & ITEM_MASK_POISON) || (atk->items & ITEM_MASK_STUN));
+
     for (lane = 0; lane < LANE_N; lane++) {
         Unit *u = &g->lanes[si][lane];
         if (!u->alive || u->hp <= 0) continue;
-        /* Lowest current HP first; tie → earlier spawn */
-        if (!best || u->hp < best->hp ||
-            (u->hp == best->hp && u->spawn_seq < best->spawn_seq))
+        if (!best) {
             best = u;
+            continue;
+        }
+        if (high_hp_prio) {
+            if (u->hp > best->hp ||
+                (u->hp == best->hp && u->spawn_seq < best->spawn_seq))
+                best = u;
+        } else {
+            if (u->hp < best->hp ||
+                (u->hp == best->hp && u->spawn_seq < best->spawn_seq))
+                best = u;
+        }
     }
     return best;
 }
@@ -298,6 +1121,24 @@ static int CombatWipeoutCheck(Game *g)
 static void FinishCombatRound(Game *g)
 {
     CombatNext next = g->combat_next;
+    int s, lane;
+
+    /* Poison tick at round end */
+    for (s = 0; s < 2; s++) {
+        for (lane = 0; lane < LANE_N; lane++) {
+            Unit *u = &g->lanes[s][lane];
+            if (!u->alive) continue;
+            if (u->poisoned > 0) {
+                int before_inv = u->invuln;
+                int tick_dmg = u->poisoned * POISON_TICK_DMG;
+                ApplyDamage(u, tick_dmg);
+                if (!before_inv)
+                    g->poison_tick_fx_t[s][lane] = POISON_TICK_FX_DUR;
+                if (u->hp <= 0)
+                    CullDeadUnit(g, s, lane);
+            }
+        }
+    }
 
     g->combat_phase = COMBAT_IDLE;
     g->combat_next = COMBAT_NEXT_NONE;
@@ -306,13 +1147,14 @@ static void FinishCombatRound(Game *g)
     g->combat_queue_i = 0;
     g->combat_atk_side = g->combat_atk_lane = -1;
     g->combat_tgt_side = g->combat_tgt_lane = -1;
+    g->combat_splash_n = 0;
+    g->combat_blocked = 0;
 
     if (CombatWipeoutCheck(g)) return;
 
     if (next == COMBAT_NEXT_ADVANCE)
         AdvanceTurnAfterCombat(g);
     else if (next == COMBAT_NEXT_RESIDUAL) {
-        /* Alternate attacking team each residual round */
         g->mover_side = Opponent(g->mover_side);
         g->combat_timer = COMBAT_GAP;
     }
@@ -333,7 +1175,20 @@ static int BeginNextStrike(Game *g)
         atk = &g->lanes[si][lane];
         if (!atk->alive || atk->hp <= 0) continue;
 
-        tgt = PickTarget(g, side);
+        if (atk->stunned) {
+            g->combat_atk_side = si;
+            g->combat_atk_lane = lane;
+            g->combat_tgt_side = -1;
+            g->combat_tgt_lane = -1;
+            g->combat_strike_dmg = 0;
+            g->combat_splash_n = 0;
+            g->combat_blocked = 0;
+            g->combat_anim_t = 0;
+            g->combat_phase = COMBAT_STUN_SKIP;
+            return 1;
+        }
+
+        tgt = PickTarget(g, side, atk);
         if (!tgt) continue;
 
         tsi = SideIndex(Opponent(side));
@@ -344,8 +1199,10 @@ static int BeginNextStrike(Game *g)
         g->combat_atk_lane = lane;
         g->combat_tgt_side = tsi;
         g->combat_tgt_lane = tl;
-        g->combat_strike_dmg = atk->atk;
+        g->combat_strike_dmg = EffectiveAtk(g, si, atk);
         g->combat_tgt_hp_before = tgt->hp;
+        g->combat_splash_n = 0;
+        g->combat_blocked = 0;
         g->combat_anim_t = 0;
         g->combat_phase = COMBAT_ATTACK;
         return 1;
@@ -366,23 +1223,149 @@ static void StartCombatRound(Game *g, CombatNext next)
     g->combat_queue_i = 0;
     g->combat_atk_side = g->combat_atk_lane = -1;
     g->combat_tgt_side = g->combat_tgt_lane = -1;
+    g->combat_splash_n = 0;
+    g->combat_blocked = 0;
 
-    /* Only the turn team (mover_side) attacks this round, by spawn order */
     AppendSideAttackers(g, g->mover_side);
 
     if (g->combat_queue_n == 0) {
+        /* Still run poison / item expiry via FinishCombatRound path */
         g->combat_phase = COMBAT_IDLE;
-        if (CombatWipeoutCheck(g)) return;
-        if (next == COMBAT_NEXT_ADVANCE)
-            AdvanceTurnAfterCombat(g);
-        else if (next == COMBAT_NEXT_RESIDUAL) {
-            g->mover_side = Opponent(g->mover_side);
-            g->combat_timer = COMBAT_GAP;
-        }
+        FinishCombatRound(g);
         return;
     }
 
     BeginNextStrike(g);
+}
+
+static void ResolveStrikeHit(Game *g)
+{
+    Unit *atk = &g->lanes[g->combat_atk_side][g->combat_atk_lane];
+    Unit *tgt = &g->lanes[g->combat_tgt_side][g->combat_tgt_lane];
+    int tsi = g->combat_tgt_side;
+    int tl = g->combat_tgt_lane;
+    int dealt;
+    int had_invuln;
+
+    g->combat_splash_n = 0;
+    g->combat_blocked = 0;
+
+    if (!tgt->alive) return;
+
+    had_invuln = tgt->invuln;
+    dealt = ApplyDamage(tgt, g->combat_strike_dmg);
+    if (had_invuln && dealt == 0 && tgt->invuln == 0)
+        g->combat_blocked = 1;
+
+    if (atk->alive) {
+        int use_stun = (atk->items & ITEM_MASK_STUN) != 0;
+        int use_poison = (atk->items & ITEM_MASK_POISON) != 0;
+
+        if (use_poison)
+            tgt->poisoned += 1;
+        if (use_stun)
+            tgt->stunned = 1;
+        if (atk->items & ITEM_MASK_AOE) {
+            int al;
+            int eff_atk = EffectiveAtk(g, g->combat_atk_side, atk);
+            int splash = eff_atk / 2;
+            if (splash < 1) splash = 1;
+            /* Splash every other alive enemy (primary already took full ATK) */
+            for (al = 0; al < LANE_N; al++) {
+                Unit *su;
+                int before;
+                if (al == tl) continue;
+                su = &g->lanes[tsi][al];
+                if (!su->alive || su->hp <= 0) continue;
+                if (use_stun)
+                    su->stunned = 1;
+                before = su->hp;
+                ApplyDamage(su, splash);
+                if (g->combat_splash_n < LANE_N) {
+                    g->combat_splash_lane[g->combat_splash_n] = al;
+                    g->combat_splash_dmg[g->combat_splash_n] = splash;
+                    g->combat_splash_hp_before[g->combat_splash_n] = before;
+                    g->combat_splash_n++;
+                }
+                if (su->hp <= 0)
+                    CullDeadUnit(g, tsi, al);
+            }
+            /* Bomb consumed when the AOE attack resolves */
+            atk->items = (uint8_t)(atk->items & (unsigned)~ITEM_MASK_AOE);
+        }
+        if (use_stun)
+            atk->items = (uint8_t)(atk->items & (unsigned)~ITEM_MASK_STUN);
+        if (use_poison)
+            atk->items = (uint8_t)(atk->items & (unsigned)~ITEM_MASK_POISON);
+    }
+}
+
+static void AdvanceCombatPhase(Game *g)
+{
+    if (g->combat_phase == COMBAT_ATTACK) {
+        ResolveStrikeHit(g);
+        g->combat_phase = COMBAT_HIT;
+        g->combat_anim_t = 0;
+        return;
+    }
+
+    if (g->combat_phase == COMBAT_HIT) {
+        Unit *tgt = &g->lanes[g->combat_tgt_side][g->combat_tgt_lane];
+        if (tgt->alive && tgt->hp <= 0) {
+            g->combat_phase = COMBAT_DEATH;
+            g->combat_anim_t = 0;
+        } else {
+            BeginNextStrike(g);
+        }
+        return;
+    }
+
+    if (g->combat_phase == COMBAT_DEATH) {
+        CullDeadUnit(g, g->combat_tgt_side, g->combat_tgt_lane);
+        if (CombatWipeoutCheck(g)) {
+            g->combat_phase = COMBAT_IDLE;
+            g->combat_next = COMBAT_NEXT_NONE;
+            return;
+        }
+        BeginNextStrike(g);
+        g->combat_anim_t = 0;
+        return;
+    }
+
+    if (g->combat_phase == COMBAT_STUN_SKIP) {
+        if (g->combat_atk_side >= 0 && g->combat_atk_lane >= 0) {
+            Unit *atk = &g->lanes[g->combat_atk_side][g->combat_atk_lane];
+            if (atk->alive)
+                atk->stunned = 0;
+        }
+        BeginNextStrike(g);
+        g->combat_anim_t = 0;
+    }
+}
+
+static void RunVirtualResidualCombat(Game *g)
+{
+    int safety = 400;
+
+    if (!g->residual_combat || g->scene != SCENE_GAME) return;
+
+    g->combat_fast_resolve = 1;
+    g->combat_timer = 0;
+
+    while (safety-- > 0 && g->scene == SCENE_GAME && g->residual_combat) {
+        if (g->combat_phase == COMBAT_IDLE) {
+            StartCombatRound(g, COMBAT_NEXT_RESIDUAL);
+            if (g->scene != SCENE_GAME) break;
+            if (g->combat_phase == COMBAT_IDLE) continue;
+        }
+        while (g->combat_phase != COMBAT_IDLE && g->scene == SCENE_GAME && safety-- > 0)
+            AdvanceCombatPhase(g);
+    }
+
+    g->combat_fast_resolve = 0;
+    g->residual_combat = 0;
+    if (g->scene == SCENE_GAME)
+        TryEndByWipeout(g);
 }
 
 static void UpdateCombatAnim(Game *g)
@@ -390,42 +1373,34 @@ static void UpdateCombatAnim(Game *g)
     float dt = GetFrameTime();
     if (g->combat_phase == COMBAT_IDLE) return;
 
+    if (g->combat_fast_resolve) {
+        AdvanceCombatPhase(g);
+        return;
+    }
+
     g->combat_anim_t += dt;
 
     if (g->combat_phase == COMBAT_ATTACK) {
-        if (g->combat_anim_t >= COMBAT_ATK_DUR) {
-            Unit *tgt = &g->lanes[g->combat_tgt_side][g->combat_tgt_lane];
-            if (tgt->alive)
-                tgt->hp -= g->combat_strike_dmg;
-            g->combat_phase = COMBAT_HIT;
-            g->combat_anim_t = 0;
-        }
+        if (g->combat_anim_t >= COMBAT_ATK_DUR)
+            AdvanceCombatPhase(g);
         return;
     }
 
     if (g->combat_phase == COMBAT_HIT) {
-        if (g->combat_anim_t >= COMBAT_HIT_DUR) {
-            Unit *tgt = &g->lanes[g->combat_tgt_side][g->combat_tgt_lane];
-            if (tgt->alive && tgt->hp <= 0) {
-                g->combat_phase = COMBAT_DEATH;
-                g->combat_anim_t = 0;
-            } else {
-                BeginNextStrike(g);
-            }
-        }
+        if (g->combat_anim_t >= COMBAT_HIT_DUR)
+            AdvanceCombatPhase(g);
         return;
     }
 
     if (g->combat_phase == COMBAT_DEATH) {
-        if (g->combat_anim_t >= COMBAT_DEATH_DUR) {
-            CullDeadUnit(g, g->combat_tgt_side, g->combat_tgt_lane);
-            if (CombatWipeoutCheck(g)) {
-                g->combat_phase = COMBAT_IDLE;
-                g->combat_next = COMBAT_NEXT_NONE;
-                return;
-            }
-            BeginNextStrike(g);
-        }
+        if (g->combat_anim_t >= COMBAT_DEATH_DUR)
+            AdvanceCombatPhase(g);
+        return;
+    }
+
+    if (g->combat_phase == COMBAT_STUN_SKIP) {
+        if (g->combat_anim_t >= COMBAT_STUN_SKIP_DUR)
+            AdvanceCombatPhase(g);
     }
 }
 
@@ -434,6 +1409,9 @@ static void BeginResidualCombat(Game *g)
     g->board_over = 1;
     g->animating = 0;
     CountUnits(g);
+    g->item_mark_n = 0;
+    memset(g->item_marks, 0, sizeof(g->item_marks));
+    InitReversiWinBonus(g);
     if (TryEndByWipeout(g)) return;
     g->residual_combat = 1;
     g->combat_timer = COMBAT_GAP;
@@ -460,6 +1438,7 @@ static int AdvanceTurnAfterCombat(Game *g)
 
     RecomputeLegal(g);
     CountStones(g);
+    RefreshItemMarks(g);
     return 0;
 }
 
@@ -467,8 +1446,10 @@ static void ResolveMoveOrPass(Game *g, int with_summon)
 {
     if (with_summon)
         ApplySummon(g, g->mover_side);
-    else
+    else {
         memset(g->pending_lv, 0, sizeof(g->pending_lv));
+        memset(g->pending_item, 0, sizeof(g->pending_item));
+    }
 
     g->do_summon = 0;
     StartCombatRound(g, COMBAT_NEXT_ADVANCE);
@@ -496,7 +1477,10 @@ static void BeginFlipSequence(Game *g, int r, int c, Cell side)
     g->board[r][c] = side;
     g->last_flip_total = 0;
     memset(g->pending_lv, 0, sizeof(g->pending_lv));
+    memset(g->pending_item, 0, sizeof(g->pending_item));
     g->do_summon = 1;
+
+    CollectItemPickup(g, r, c, -1);
 
     for (d = 0; d < 8; d++) {
         int flips = CountFlipsDir(g->board, r, c, d, side);
@@ -511,6 +1495,7 @@ static void BeginFlipSequence(Game *g, int r, int c, Cell side)
             g->flips[g->flip_count].c = nc;
             g->flips[g->flip_count].from = Opponent(side);
             g->flips[g->flip_count].to = side;
+            g->flips[g->flip_count].dir = d;
             g->flips[g->flip_count].delay = delay;
             g->flips[g->flip_count].t = 0;
             g->flips[g->flip_count].applied = 0;
@@ -560,6 +1545,7 @@ static void UpdateFlipAnim(Game *g)
             if (!f->applied && f->t >= 0.5f) {
                 g->board[f->r][f->c] = f->to;
                 f->applied = 1;
+                CollectItemPickup(g, f->r, f->c, f->dir);
                 CountStones(g);
             }
         }
@@ -596,17 +1582,7 @@ static void PlaceStone(Game *g, int r, int c)
     memset(g->legal, 0, sizeof(g->legal));
 }
 
-/* Classic Othello square weights: corners high, X/C squares low. */
-static const int POS_WEIGHT[BOARD_N][BOARD_N] = {
-    { 120, -20,  20,   5,   5,  20, -20, 120 },
-    { -20, -40,  -5,  -5,  -5,  -5, -40, -20 },
-    {  20,  -5,  15,   3,   3,  15,  -5,  20 },
-    {   5,  -5,   3,   3,   3,   3,  -5,   5 },
-    {   5,  -5,   3,   3,   3,   3,  -5,   5 },
-    {  20,  -5,  15,   3,   3,  15,  -5,  20 },
-    { -20, -40,  -5,  -5,  -5,  -5, -40, -20 },
-    { 120, -20,  20,   5,   5,  20, -20, 120 }
-};
+/* Classic Othello square weights declared near top (POS_WEIGHT). */
 
 #define AI_SEARCH_DEPTH 4
 #define AI_SCORE_INF 1000000
@@ -750,15 +1726,40 @@ static int AlphaBeta(Cell board[BOARD_N][BOARD_N], int depth, int alpha, int bet
     return best;
 }
 
-static int ScoreAiMoveEasy(const Cell board[BOARD_N][BOARD_N], int r, int c)
+static int ScoreAiMoveEasy(Game *g, int r, int c)
 {
-    int d, flips = 0, score;
-    for (d = 0; d < 8; d++) flips += CountFlipsDir(board, r, c, d, CELL_ENEMY);
+    int d, flips = 0, score, i;
+    for (d = 0; d < 8; d++) flips += CountFlipsDir(g->board, r, c, d, CELL_ENEMY);
     score = flips * 10;
     if ((r == 0 || r == 7) && (c == 0 || c == 7)) score += 100;
     if ((r == 1 || r == 6) && (c == 1 || c == 6)) score -= 35;
     if ((r == 0 || r == 7) && (c == 1 || c == 6)) score -= 18;
     if ((r == 1 || r == 6) && (c == 0 || c == 7)) score -= 18;
+
+    for (i = 0; i < g->item_mark_n; i++) {
+        ItemMark *m = &g->item_marks[i];
+        int d, nr, nc, k, flips_d;
+        if (!m->active) continue;
+        if (m->r == r && m->c == c) {
+            score += 40;
+            continue;
+        }
+        /* Any direction that flips this marked stone counts as pickup */
+        for (d = 0; d < 8; d++) {
+            flips_d = CountFlipsDir(g->board, r, c, d, CELL_ENEMY);
+            nr = r + DR[d];
+            nc = c + DC[d];
+            for (k = 0; k < flips_d; k++) {
+                if (nr == m->r && nc == m->c) {
+                    score += 35;
+                    d = 8; /* break outer */
+                    break;
+                }
+                nr += DR[d];
+                nc += DC[d];
+            }
+        }
+    }
     return score;
 }
 
@@ -775,7 +1776,7 @@ static void AiMove(Game *g)
             for (c = 0; c < BOARD_N; c++) {
                 int s;
                 if (!IsLegalMove(g->board, r, c, CELL_ENEMY)) continue;
-                s = ScoreAiMoveEasy(g->board, r, c);
+                s = ScoreAiMoveEasy(g, r, c);
                 if (s > best || (s == best && GetRandomValue(0, 1))) {
                     best = s;
                     best_r = r;
@@ -801,10 +1802,35 @@ static void AiMove(Game *g)
 
         for (r = 0; r < BOARD_N; r++) {
             for (c = 0; c < BOARD_N; c++) {
+                int bonus = 0;
+                int mi;
                 if (!IsLegalMove(g->board, r, c, CELL_ENEMY)) continue;
+                for (mi = 0; mi < g->item_mark_n; mi++) {
+                    ItemMark *m = &g->item_marks[mi];
+                    int d, nr, nc, k, flips_d;
+                    if (!m->active) continue;
+                    if (m->r == r && m->c == c) {
+                        bonus += 50;
+                        continue;
+                    }
+                    for (d = 0; d < 8; d++) {
+                        flips_d = CountFlipsDir(g->board, r, c, d, CELL_ENEMY);
+                        nr = r + DR[d];
+                        nc = c + DC[d];
+                        for (k = 0; k < flips_d; k++) {
+                            if (nr == m->r && nc == m->c) {
+                                bonus += 45;
+                                d = 8;
+                                break;
+                            }
+                            nr += DR[d];
+                            nc += DC[d];
+                        }
+                    }
+                }
                 moves_r[n] = r;
                 moves_c[n] = c;
-                moves_ord[n] = POS_WEIGHT[r][c];
+                moves_ord[n] = POS_WEIGHT[r][c] + bonus;
                 n++;
             }
         }
@@ -859,6 +1885,7 @@ static void PlayerSkipTurn(Game *g)
 
 static void ResetBoard(Game *g)
 {
+    ReseedGameRng();
     memset(g->board, 0, sizeof(g->board));
     g->board[3][3] = CELL_ENEMY;
     g->board[3][4] = CELL_PLAYER;
@@ -874,6 +1901,78 @@ static void ResetBoard(Game *g)
     g->popup_timer = 0;
     RecomputeLegal(g);
     CountStones(g);
+    RefreshItemMarks(g);
+}
+
+static RenderTexture2D g_frame_rt;
+static int g_frame_rt_ready = 0;
+
+static struct {
+    float scale;
+    float ox;
+    float oy;
+} g_vp;
+
+static void UpdateViewport(void)
+{
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+    float scale_x = (float)sw / (float)SCREEN_W;
+    float scale_y = (float)sh / (float)SCREEN_H;
+    float scale = scale_x < scale_y ? scale_x : scale_y;
+
+    if (scale < 1.0f)
+        scale = 1.0f;
+    g_vp.scale = scale;
+    g_vp.ox = (sw - SCREEN_W * scale) * 0.5f;
+    g_vp.oy = (sh - SCREEN_H * scale) * 0.5f;
+}
+
+static Vector2 GameMousePos(void)
+{
+    Vector2 m = GetMousePosition();
+    m.x = (m.x - g_vp.ox) / g_vp.scale;
+    m.y = (m.y - g_vp.oy) / g_vp.scale;
+    return m;
+}
+
+void Game_FrameInit(void)
+{
+    g_frame_rt = LoadRenderTexture(SCREEN_W, SCREEN_H);
+    g_frame_rt_ready = 1;
+    UpdateViewport();
+}
+
+void Game_FrameShutdown(void)
+{
+    if (g_frame_rt_ready) {
+        UnloadRenderTexture(g_frame_rt);
+        g_frame_rt_ready = 0;
+    }
+}
+
+void Game_FrameBegin(void)
+{
+    UpdateViewport();
+    BeginTextureMode(g_frame_rt);
+}
+
+void Game_FrameEnd(void)
+{
+    float dw = SCREEN_W * g_vp.scale;
+    float dh = SCREEN_H * g_vp.scale;
+
+    EndTextureMode();
+    BeginDrawing();
+    ClearBackground(BLACK);
+    DrawTexturePro(
+        g_frame_rt.texture,
+        (Rectangle){ 0, 0, (float)SCREEN_W, -(float)SCREEN_H },
+        (Rectangle){ g_vp.ox, g_vp.oy, dw, dh },
+        (Vector2){ 0, 0 },
+        0.0f,
+        WHITE);
+    EndDrawing();
 }
 
 void Game_Init(Game *g)
@@ -1228,7 +2327,8 @@ static void DrawGroundBackdrop(void)
         WHITE);
 }
 
-static void DrawUnitHudAt(int cx, int cy, int hp, int max_hp, int level, int is_teal, float alpha)
+static void DrawUnitHudAt(int cx, int cy, int hp, int max_hp, int level, int is_teal, float alpha,
+                          int shield, int poisoned)
 {
     char lv[8];
     char hp_s[16];
@@ -1237,6 +2337,7 @@ static void DrawUnitHudAt(int cx, int cy, int hp, int max_hp, int level, int is_
     int bar_x = cx - bar_w / 2;
     int bar_y = cy + 22;
     float ratio;
+    int fill_w;
     Color fill = is_teal ? COL_TEAM_P : COL_TEAM_E;
 
     sprintf(lv, "Lv%d", level);
@@ -1245,12 +2346,153 @@ static void DrawUnitHudAt(int cx, int cy, int hp, int max_hp, int level, int is_
     ratio = (max_hp > 0) ? (float)hp / (float)max_hp : 0;
     if (ratio < 0) ratio = 0;
     if (ratio > 1) ratio = 1;
+    fill_w = (int)(bar_w * ratio);
     DrawRectangle(bar_x, bar_y, bar_w, bar_h, Fade(BLACK, 0.5f * alpha));
-    DrawRectangle(bar_x, bar_y, (int)(bar_w * ratio), bar_h, Fade(fill, alpha));
+    DrawRectangle(bar_x, bar_y, fill_w, bar_h, Fade(fill, alpha));
+    /* Poisoned: purple chunk on trailing HP (= next tick damage) */
+    if (poisoned > 0 && hp > 0 && fill_w > 0) {
+        int poison_hp = poisoned * POISON_TICK_DMG;
+        int pw;
+        if (poison_hp > hp) poison_hp = hp;
+        pw = (int)((float)bar_w * ((float)poison_hp / (float)max_hp) + 0.5f);
+        if (pw < 2) pw = 2;
+        if (pw > fill_w) pw = fill_w;
+        DrawRectangle(bar_x + fill_w - pw, bar_y, pw, bar_h, Fade(COL_POISON_TX, alpha));
+    }
     DrawRectangleLinesEx((Rectangle){ (float)bar_x, (float)bar_y, (float)bar_w, (float)bar_h }, 1,
                          Fade(WHITE, 0.55f * alpha));
     sprintf(hp_s, "%d/%d", hp < 0 ? 0 : hp, max_hp);
     DrawText(hp_s, cx - MeasureText(hp_s, 10) / 2, bar_y + 8, 10, Fade(WHITE, 0.9f * alpha));
+
+    if (shield > 0) {
+        char sh[16];
+        sprintf(sh, "%d", shield);
+        DrawText(sh, cx - MeasureText(sh, 10) / 2, bar_y + 18, 10,
+                 Fade((Color){ 120, 200, 255, 255 }, alpha));
+    }
+}
+
+/* Board / UI item pictograms (not drawn on top of slimes). */
+static void FillTri2(Vector2 a, Vector2 b, Vector2 c, Color col)
+{
+    DrawTriangle(a, b, c, col);
+    DrawTriangle(a, c, b, col);
+}
+
+/* Classic 5-gon heater shield; max extent ~0.78*sc (fits mark circle r=11 at s~1.15). */
+static void DrawHeaterOutline(int cx, int cy, float sc, Vector2 out[5])
+{
+    out[0] = (Vector2){ cx - 0.48f * sc, cy - 0.58f * sc }; /* top-left */
+    out[1] = (Vector2){ cx + 0.48f * sc, cy - 0.58f * sc }; /* top-right */
+    out[2] = (Vector2){ cx + 0.58f * sc, cy + 0.10f * sc }; /* mid-right */
+    out[3] = (Vector2){ cx + 0.00f * sc, cy + 0.78f * sc }; /* bottom tip */
+    out[4] = (Vector2){ cx - 0.58f * sc, cy + 0.10f * sc }; /* mid-left */
+}
+
+static void DrawItemPictogram(ItemId type, int cx, int cy, float s, float alpha)
+{
+    Color a = Fade(COL_ACCENT, alpha);
+
+    switch (type) {
+    case ITEM_POISON: { /* purple bubble */
+        Color bub = Fade(COL_POISON_TX, alpha);
+        DrawCircle(cx, cy, (int)(7 * s), bub);
+        DrawCircle(cx - (int)(2 * s), cy - (int)(2 * s), (int)(2 * s), Fade(WHITE, 0.55f * alpha));
+        DrawCircleLines(cx, cy, (int)(7 * s), Fade(WHITE, 0.35f * alpha));
+        break;
+    }
+    case ITEM_STUN: { /* yellow 5-point star */
+        float r0 = 8.5f * s;
+        float r1 = 3.6f * s;
+        Vector2 tip[5];
+        Vector2 dent[5];
+        Vector2 ctr = { (float)cx, (float)cy };
+        int k;
+        for (k = 0; k < 5; k++) {
+            float a0 = -1.5707963f + (float)k * 1.2566371f;
+            float a1 = a0 + 0.6283185f;
+            tip[k] = (Vector2){ cx + cosf(a0) * r0, cy + sinf(a0) * r0 };
+            dent[k] = (Vector2){ cx + cosf(a1) * r1, cy + sinf(a1) * r1 };
+        }
+        for (k = 0; k < 5; k++) {
+            FillTri2(ctr, tip[k], dent[k], a);
+            FillTri2(ctr, dent[k], tip[(k + 1) % 5], a);
+        }
+        DrawCircle(cx, cy, (int)(2.5f * s), a);
+        break;
+    }
+    case ITEM_AOE: { /* bomb */
+        Color body = Fade((Color){ 40, 40, 48, 255 }, alpha);
+        Color fuse = Fade((Color){ 255, 160, 60, 255 }, alpha);
+        DrawCircle(cx, cy + (int)(1 * s), (int)(6 * s), body);
+        DrawRectangle(cx - (int)(2 * s), cy - (int)(5 * s), (int)(4 * s), (int)(3 * s),
+                      Fade((Color){ 90, 70, 50, 255 }, alpha));
+        DrawLineEx((Vector2){ (float)cx, (float)(cy - 5 * s) },
+                   (Vector2){ (float)(cx + 4 * s), (float)(cy - 9 * s) }, 2.0f * s, fuse);
+        DrawCircle(cx + (int)(4 * s), cy - (int)(9 * s), (int)(2 * s), Fade(COL_ACCENT, alpha));
+        break;
+    }
+    case ITEM_LVUP: { /* +1 in circle */
+        DrawCircle(cx, cy, (int)(8 * s), Fade((Color){ 40, 90, 60, 255 }, alpha));
+        DrawCircleLines(cx, cy, (int)(8 * s), a);
+        DrawText("+1", cx - MeasureText("+1", (int)(10 * s)) / 2, cy - (int)(5 * s),
+                 (int)(10 * s), a);
+        break;
+    }
+    case ITEM_SHIELD: { /* round soap bubble (matches slime shield language) */
+        Color fill = Fade((Color){ 170, 225, 255, 255 }, 0.40f * alpha);
+        Color ring_o = Fade((Color){ 100, 195, 255, 255 }, alpha);
+        Color ring_i = Fade((Color){ 230, 250, 255, 255 }, alpha);
+        int r = (int)(8.5f * s);
+        DrawCircle(cx, cy, r, fill);
+        DrawCircleLines(cx, cy, r, ring_o);
+        DrawCircleLines(cx, cy, r - 2, ring_i);
+        DrawCircleLines(cx, cy, r - 4, Fade(ring_o, 0.6f * alpha));
+        DrawCircle(cx - (int)(3.0f * s), cy - (int)(3.0f * s), (int)(2.4f * s),
+                   Fade(WHITE, 0.95f * alpha));
+        break;
+    }
+    case ITEM_INVULN: { /* 5-gon heater: cream|gold split, even rim via outer-inner poly */
+        Color rim = Fade((Color){ 70, 42, 8, 255 }, 0.70f * alpha);
+        Color cream = Fade((Color){ 255, 246, 214, 255 }, alpha);
+        Color gold = Fade((Color){ 230, 170, 40, 255 }, alpha);
+        float sc = 10.2f * s;
+        float rim_w = 1.35f * s;
+        Vector2 po[5];
+        Vector2 pi[5];
+        Vector2 ctr = { (float)cx, (float)cy };
+        Vector2 mid_top;
+        Vector2 mid_bot;
+        int k;
+        if (rim_w < 1.15f) rim_w = 1.15f;
+        /* Slight lift so bottom tip clears the mark circle */
+        cy -= (int)(0.55f * s);
+        ctr.y = (float)cy;
+        DrawHeaterOutline(cx, cy, sc, po);
+        DrawHeaterOutline(cx, cy, sc - rim_w, pi);
+        for (k = 0; k < 5; k++)
+            FillTri2(ctr, po[k], po[(k + 1) % 5], rim);
+        mid_top = (Vector2){ (float)cx, pi[0].y };
+        mid_bot = pi[3];
+        FillTri2(mid_top, pi[0], pi[4], cream);
+        FillTri2(mid_top, pi[4], mid_bot, cream);
+        FillTri2(mid_top, pi[1], pi[2], gold);
+        FillTri2(mid_top, pi[2], mid_bot, gold);
+        DrawLineEx(mid_top, mid_bot, rim_w, rim);
+        break;
+    }
+    case ITEM_HEAL: { /* green cross */
+        Color gcol = Fade(COL_HEAL_TX, alpha);
+        int t = (int)(3 * s);
+        int arm = (int)(7 * s);
+        DrawRectangle(cx - t / 2, cy - arm, t, arm * 2, gcol);
+        DrawRectangle(cx - arm, cy - t / 2, arm * 2, t, gcol);
+        break;
+    }
+    default:
+        DrawCircle(cx, cy, (int)(6 * s), a);
+        break;
+    }
 }
 
 /* Dirt path in battle RT: y=130 h=95 → keep slime centers on the road. */
@@ -1304,6 +2546,136 @@ static void UnitDisplayPos(int side_idx, int order, int count, int *out_x, int *
         else
             *out_y = path1 - 20;
     }
+}
+
+static void TeamPlacementRect(int side_idx, Rectangle *out)
+{
+    int path0 = UI_TOPBAR_H + DIRT_PATH_Y;
+    int path1 = path0 + DIRT_PATH_H;
+
+    if (side_idx == 0) {
+        out->x = 34.0f;
+        out->width = (float)SCREEN_W * 0.5f - (float)TEAM_GAP_FROM_CENTER - 34.0f;
+    } else {
+        out->x = (float)SCREEN_W * 0.5f + (float)TEAM_GAP_FROM_CENTER;
+        out->width = (float)SCREEN_W - 34.0f - out->x;
+    }
+    out->y = (float)(path0 - 24);
+    out->height = (float)(path1 + 8 - (path0 - 24));
+}
+
+static Color TeamColorForSide(const Game *g, int side_idx)
+{
+    int is_teal = (side_idx == 0) ? g->player_is_teal : !g->player_is_teal;
+    return is_teal ? COL_TEAM_P : COL_TEAM_E;
+}
+
+static Color TeamHiColorForSide(const Game *g, int side_idx)
+{
+    int is_teal = (side_idx == 0) ? g->player_is_teal : !g->player_is_teal;
+    return is_teal ? COL_TEAM_P_HI : COL_TEAM_E_HI;
+}
+
+static void TickBoardEdgeFx(Game *g, float dt)
+{
+    if (!g->residual_combat || ReversiWinBonusActiveSide(g) < 0)
+        return;
+    g->board_edge_fx_t += dt;
+}
+
+static unsigned BoardEdgeHash(unsigned i, int salt)
+{
+    return i * 1103515245u + (unsigned)salt * 12345u + 67890u;
+}
+
+static void DrawReversiWinBonusVfx(const Game *g)
+{
+    Rectangle rc;
+    Color team, hi;
+    float t, pulse;
+    int i, bx, by, wi;
+    const int beam_n = 7;
+    const int part_n = 20;
+
+    wi = ReversiWinBonusActiveSide(g);
+    if (!g->residual_combat || wi < 0)
+        return;
+
+    TeamPlacementRect(wi, &rc);
+    team = TeamColorForSide(g, wi);
+    hi = TeamHiColorForSide(g, wi);
+    t = g->board_edge_fx_t;
+    pulse = 0.55f + 0.45f * sinf(t * 4.5f);
+    bx = (int)(rc.x + rc.width * 0.5f);
+    by = (int)(rc.y + rc.height - 8.0f);
+
+    for (i = 0; i < 3; i++) {
+        float ring_t = 0.85f - (float)i * 0.2f;
+        int rx = (int)(rc.width * 0.22f * ring_t);
+        int ry = 10 + i * 3;
+        DrawEllipse((float)bx, (float)by, (float)rx, (float)ry, Fade(team, 0.18f * pulse));
+        DrawEllipseLines((float)bx, (float)by, (float)rx, (float)ry, Fade(hi, 0.35f * pulse));
+    }
+
+    for (i = 0; i < beam_n; i++) {
+        float phase = (float)i * 1.7f;
+        float scroll = fmodf(t * 120.0f + phase * 40.0f, rc.height + 60.0f);
+        int bx2 = (int)(rc.x + rc.width * (0.12f + 0.76f * (float)i / (float)(beam_n - 1)));
+        int beam_h = (int)(rc.height * 0.55f + 20.0f * sinf(t * 2.0f + phase));
+        int beam_y = (int)(rc.y + rc.height - scroll);
+        int bw = 4 + (i % 2);
+
+        DrawRectangle(bx2 - bw / 2, beam_y, bw, beam_h, Fade(team, 0.12f));
+        DrawRectangle(bx2 - 1, beam_y, 2, beam_h, Fade(hi, 0.45f * pulse));
+    }
+
+    for (i = 0; i < part_n; i++) {
+        unsigned h = BoardEdgeHash(i, 77);
+        float life = fmodf(t * (0.35f + (float)(h % 100) * 0.008f) +
+                           (float)(h % 1000) * 0.001f, 1.0f);
+        int px = (int)(rc.x + rc.width * ((float)(h % 1000) / 1000.0f));
+        int py = (int)(rc.y + rc.height - life * (rc.height + 30.0f));
+        int rad = 2 + (int)((h >> 4) % 3);
+        float a = (1.0f - life) * 0.75f;
+
+        if (life < 0.15f)
+            a = life / 0.15f * 0.75f;
+        DrawCircle((float)px, (float)py, (float)rad, Fade(hi, a));
+    }
+}
+
+static void DrawReversiWinBonusBanner(const Game *g)
+{
+    Rectangle rc;
+    Color team;
+    char line2[32];
+    const char *line1 = "REVERSI WIN BONUS!";
+    float alpha;
+    int wi, fs1 = 15, fs2 = 12, bonus;
+    int x1, x2, y;
+
+    wi = ReversiWinBonusActiveSide(g);
+    if (!g->residual_combat || wi < 0)
+        return;
+    if (g->board_edge_fx_t > BOARD_EDGE_BANNER_FADE_DUR)
+        return;
+
+    bonus = ReversiWinBonusAtk(g, wi);
+    alpha = 1.0f - g->board_edge_fx_t / BOARD_EDGE_BANNER_FADE_DUR;
+    if (alpha < 0.0f)
+        alpha = 0.0f;
+
+    TeamPlacementRect(wi, &rc);
+    team = TeamColorForSide(g, wi);
+    sprintf(line2, "+%d ATK", bonus);
+    y = (int)rc.y - 6;
+    x1 = (int)(rc.x + rc.width * 0.5f - (float)MeasureText(line1, fs1) * 0.5f);
+    x2 = (int)(rc.x + rc.width * 0.5f - (float)MeasureText(line2, fs2) * 0.5f);
+
+    DrawText(line1, x1 + 1, y + 1, fs1, Fade(BLACK, 0.5f * alpha));
+    DrawText(line1, x1, y, fs1, Fade(team, alpha));
+    DrawText(line2, x2 + 1, y + fs1 + 3, fs2, Fade(BLACK, 0.5f * alpha));
+    DrawText(line2, x2, y + fs1 + 2, fs2, Fade(WHITE, alpha));
 }
 
 /* Highest level → center, lower toward edges. rank[i]=entry index by level desc.
@@ -1509,6 +2881,19 @@ static void DrawSummonFlies(const Game *g)
 
 #include "slime_sprites.inc"
 
+static void SlimeDrawExtents(int level, float scale_mul, int *half_w, int *half_h)
+{
+    int lv = level < 1 ? 1 : (level > 6 ? 6 : level);
+    float s = scale_mul;
+    int dw, dh;
+
+    if (s < 0.35f) s = 0.35f;
+    dw = (int)(SLIME_PX_W[lv] * s + 0.5f);
+    dh = (int)(SLIME_PX_H[lv] * s + 0.5f);
+    if (half_w) *half_w = dw / 2;
+    if (half_h) *half_h = dh / 2;
+}
+
 enum {
     SLIME_PX_EMPTY = 0,
     SLIME_PX_OUT = 1,
@@ -1522,9 +2907,10 @@ enum {
 };
 
 /* Pixel-art slime from embedded maps (matches slime_evolution_native).
- * flip_x: enemy side faces inward (toward center). */
+ * flip_x: enemy side faces inward (toward center).
+ * color_mode: NORMAL / POISON (pre-attack tint) / GOLD (invuln). */
 static void DrawSlimeScaled(int cx, int cy, int level, int is_teal, float alpha, float scale_mul,
-                            int flip_x)
+                            int flip_x, int color_mode)
 {
     int lv = level < 1 ? 1 : (level > 6 ? 6 : level);
     int sw = SLIME_PX_W[lv];
@@ -1542,6 +2928,18 @@ static void DrawSlimeScaled(int cx, int cy, int level, int is_teal, float alpha,
     Color gold_dk = { 48, 36, 52, 255 };
     const int DX[4] = { -1, 1, 0, 0 };
     const int DY[4] = { 0, 0, -1, 1 };
+
+    if (color_mode == SLIME_COLOR_GOLD) {
+        body = COL_GOLD_BODY;
+        hi = COL_GOLD_HI;
+        shc = COL_GOLD_SH;
+        outline = (Color){ 70, 48, 12, 255 };
+    } else if (color_mode == SLIME_COLOR_POISON) {
+        body = COL_POISON_BODY;
+        hi = COL_POISON_HI;
+        shc = COL_POISON_SH;
+        outline = (Color){ 95, 48, 125, 255 };
+    }
 
     if (s < 0.35f) s = 0.35f;
     dw = (int)(sw * s + 0.5f);
@@ -1616,7 +3014,8 @@ static void DrawSlimeScaled(int cx, int cy, int level, int is_teal, float alpha,
     }
 }
 
-static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int ghost_lv[LANE_N])
+static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int ghost_lv[LANE_N],
+                           const uint8_t ghost_item[LANE_N])
 {
     /* Entries: alive units + new-summon ghosts (merge ghosts stay on alive). */
     int ent_lane[LANE_N * 2];
@@ -1663,8 +3062,35 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
         lane = ent_lane[ei];
 
         if (ent_ghost[ei]) {
-            DrawSlimeScaled(cx, cy, lv, is_teal, 0.4f, 1.0f, side_idx != 0);
-            DrawUnitHudAt(cx, cy, UNIT_HP[lv], UNIT_HP[lv], lv, is_teal, 0.45f);
+            uint8_t mask = ghost_item ? ghost_item[lane] : 0;
+            int disp_lv = lv;
+            int disp_shield = 0;
+            int color_mode;
+            float ghost_alpha = 0.4f;
+
+            if (mask & ITEM_MASK_LVUP) {
+                if (disp_lv > 0) {
+                    disp_lv += 1;
+                    if (disp_lv > UNIT_LV_MAX) disp_lv = UNIT_LV_MAX;
+                }
+            }
+            if (mask & ITEM_MASK_SHIELD)
+                disp_shield = SHIELD_AMOUNT;
+            color_mode = SlimeBodyColorMode(g, side_idx, lane, (mask & ITEM_MASK_INVULN) != 0,
+                                            (uint8_t)(mask & ITEM_MASK_ATTACH));
+            if (mask & ITEM_MASK_LVUP) {
+                float pulse = 0.5f + 0.5f * sinf((float)GetTime() * 10.0f);
+                scale_mul = 1.0f + 0.08f * pulse;
+            }
+
+            if (disp_shield > 0)
+                DrawShieldBubbleBehind(cx, cy, ghost_alpha, 0, 0);
+            DrawSlimeScaled(cx, cy, disp_lv, is_teal, ghost_alpha, scale_mul, side_idx != 0,
+                            color_mode);
+            DrawSlimeItemIconsOverlay(cx, cy, disp_lv, ghost_alpha, 0, 0,
+                                      (uint8_t)(mask & (uint8_t)~ITEM_MASK_HEAL));
+            DrawUnitHudAt(cx, cy, UNIT_HP[disp_lv], UNIT_HP[disp_lv], disp_lv, is_teal,
+                          0.45f, disp_shield, 0);
             DrawRectangleLinesEx((Rectangle){ (float)(cx - 28), (float)(cy - 28), 56, 56 }, 1,
                                  Fade(COL_ACCENT, 0.55f));
             continue;
@@ -1675,17 +3101,57 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
             int draw_hp = u->hp;
             int is_atk = (g->combat_atk_side == side_idx && g->combat_atk_lane == lane);
             int is_tgt = (g->combat_tgt_side == side_idx && g->combat_tgt_lane == lane);
+            int is_splash = 0;
+            int color_mode = SLIME_COLOR_NORMAL;
+            int is_stun_skip = (g->combat_phase == COMBAT_STUN_SKIP && is_atk);
+            uint8_t disp_items = u->items;
+            int disp_invuln = u->invuln;
+            int disp_shield = u->shield;
+            int disp_lvup = (g->lvup_fx_t[side_idx][lane] > 0);
+            uint8_t overlay_items;
+            int si = 0;
+
+            if (ghost_item && ghost_item[lane]) {
+                uint8_t mask = ghost_item[lane];
+                disp_items = (uint8_t)(disp_items | (mask & ITEM_MASK_ATTACH));
+                if (mask & ITEM_MASK_INVULN) disp_invuln = 1;
+                if (mask & ITEM_MASK_SHIELD && disp_shield < SHIELD_AMOUNT)
+                    disp_shield = SHIELD_AMOUNT;
+                if (mask & ITEM_MASK_LVUP) disp_lvup = 1;
+            }
+
+            if (g->combat_phase == COMBAT_HIT || g->combat_phase == COMBAT_DEATH) {
+                for (si = 0; si < g->combat_splash_n; si++) {
+                    if (g->combat_tgt_side == side_idx && g->combat_splash_lane[si] == lane) {
+                        is_splash = 1;
+                        break;
+                    }
+                }
+            }
+
+            color_mode = SlimeBodyColorMode(g, side_idx, lane, disp_invuln, disp_items);
+
+            if (disp_lvup) {
+                float pulse = g->lvup_fx_t[side_idx][lane] > 0
+                    ? 0.5f + 0.5f * sinf(g->lvup_fx_t[side_idx][lane] * 10.0f)
+                    : 0.5f + 0.5f * sinf((float)GetTime() * 10.0f);
+                scale_mul = 1.0f + 0.08f * pulse;
+            }
 
             if (g->combat_phase == COMBAT_ATTACK && is_atk) {
                 float t = g->combat_anim_t / COMBAT_ATK_DUR;
                 if (t > 1.0f) t = 1.0f;
                 ox = (int)(toward * 28.0f * sinf(t * 3.14159265f));
-            } else if ((g->combat_phase == COMBAT_HIT || g->combat_phase == COMBAT_DEATH) && is_tgt) {
+            } else if ((g->combat_phase == COMBAT_HIT || g->combat_phase == COMBAT_DEATH) &&
+                       (is_tgt || is_splash)) {
                 float t = g->combat_anim_t /
-                          (g->combat_phase == COMBAT_DEATH ? COMBAT_DEATH_DUR : COMBAT_HIT_DUR);
+                          (g->combat_phase == COMBAT_DEATH && is_tgt ? COMBAT_DEATH_DUR
+                                                                     : COMBAT_HIT_DUR);
+                int fx_hw, fx_hh;
                 if (t > 1.0f) t = 1.0f;
-                ox = (int)(-toward * 8.0f * sinf(t * 3.14159265f * 3.0f));
-                oy = (int)(-3.0f * sinf(t * 3.14159265f * 2.0f));
+                SlimeDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
+                ox = (int)(-toward * (4.0f + fx_hw * 0.22f) * sinf(t * 3.14159265f * 3.0f));
+                oy = (int)(-(2.0f + fx_hh * 0.12f) * sinf(t * 3.14159265f * 2.0f));
             }
 
             if (g->combat_phase == COMBAT_ATTACK && is_tgt)
@@ -1701,42 +3167,155 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                 oy -= (int)(t * 22.0f);
             }
 
-            DrawSlimeScaled(cx + ox, cy + oy, u->level, is_teal, alpha, scale_mul, side_idx != 0);
+            if (disp_shield > 0)
+                DrawShieldBubbleBehind(cx, cy, alpha, ox, oy);
+            DrawSlimeScaled(cx + ox, cy + oy, u->level, is_teal, alpha, scale_mul, side_idx != 0,
+                            color_mode);
 
-            if (g->combat_phase == COMBAT_HIT && is_tgt) {
+            overlay_items = disp_items;
+            if (ghost_item && ghost_item[lane] && ghost_lv && ghost_lv[lane] > 0)
+                overlay_items = (uint8_t)(overlay_items | (ghost_item[lane] & ITEM_MASK_HEAL));
+
+            DrawSlimeItemIconsOverlay(cx, cy, u->level, alpha, ox, oy, overlay_items);
+
+            /* AOE attack: mark all other enemies during lunge */
+            if (g->combat_phase == COMBAT_ATTACK && g->combat_atk_side >= 0) {
+                const Unit *atk_u = &g->lanes[g->combat_atk_side][g->combat_atk_lane];
+                if ((atk_u->items & ITEM_MASK_AOE) &&
+                    side_idx == g->combat_tgt_side && u->alive &&
+                    lane != g->combat_tgt_lane) {
+                    float pulse = 0.45f + 0.35f * sinf(g->combat_anim_t * 14.0f);
+                    DrawCircleLines(cx + ox, cy + oy, 26, Fade((Color){ 255, 140, 40, 255 }, pulse));
+                    DrawCircleLines(cx + ox, cy + oy, 20, Fade((Color){ 255, 200, 80, 255 }, pulse));
+                    DrawText("AOE", cx + ox - MeasureText("AOE", 10) / 2, cy + oy + 22, 10,
+                             Fade((Color){ 255, 180, 60, 255 }, pulse));
+                }
+            }
+
+            if (u->stunned || is_stun_skip) {
+                float t = (float)GetTime();
+                int k;
+                for (k = 0; k < 3; k++) {
+                    float ang = t * 3.0f + (float)k * 2.094f;
+                    int sx = cx + ox + (int)(cosf(ang) * 14.0f);
+                    int sy = cy + oy - 28 + (int)(sinf(ang) * 4.0f);
+                    DrawCircle(sx, sy, 3, Fade(COL_ACCENT, alpha));
+                    DrawCircle(sx, sy, 1, Fade(WHITE, alpha));
+                }
+            }
+
+            /* Stunned unit's turn: blink outline + TURN label (no lunge) */
+            if (is_stun_skip) {
+                float blink = 0.35f + 0.65f * fabsf(sinf(g->combat_anim_t * 14.0f));
+                DrawCircleLines(cx + ox, cy + oy, 24, Fade(COL_ACCENT, blink * alpha));
+                DrawCircleLines(cx + ox, cy + oy, 28, Fade(COL_ACCENT, blink * 0.7f * alpha));
+                DrawText("TURN", cx + ox - MeasureText("TURN", 12) / 2, cy + oy - 42, 12,
+                         Fade(COL_ACCENT, blink * alpha));
+            }
+
+            if (g->combat_phase == COMBAT_HIT && (is_tgt || is_splash)) {
                 float flash = 1.0f - (g->combat_anim_t / COMBAT_HIT_DUR);
+                int fx_hw, fx_hh, hit_rx, hit_ry;
                 if (flash < 0) flash = 0;
-                DrawEllipse(cx + ox, cy + oy, 22, 17, Fade((Color){ 255, 80, 80, 255 }, 0.5f * flash));
+                SlimeDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
+                hit_rx = fx_hw + 4;
+                hit_ry = fx_hh + 3;
+                if (is_splash) {
+                    float blast = flash;
+                    DrawCircle(cx + ox, cy + oy,
+                               (int)(fx_hw + 6 + (1.0f - blast) * fx_hw * 0.55f),
+                               Fade((Color){ 255, 120, 40, 255 }, 0.55f * blast));
+                    DrawCircleLines(cx + ox, cy + oy,
+                                    (int)(fx_hw + 12 + (1.0f - blast) * fx_hw * 0.65f),
+                                    Fade((Color){ 255, 200, 80, 255 }, blast));
+                    DrawEllipse(cx + ox, cy + oy, hit_rx, hit_ry,
+                                Fade((Color){ 255, 100, 40, 255 }, 0.4f * flash));
+                } else {
+                    DrawEllipse(cx + ox, cy + oy, hit_rx, hit_ry,
+                                Fade((Color){ 255, 80, 80, 255 }, 0.5f * flash));
+                }
             }
 
             if (g->combat_phase == COMBAT_DEATH && is_tgt) {
                 float t = g->combat_anim_t / COMBAT_DEATH_DUR;
+                int fx_hw, fx_hh;
                 int k;
+                if (t > 1.0f) t = 1.0f;
+                SlimeDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
                 for (k = 0; k < 6; k++) {
                     float ang = (float)k * 1.047f + t * 2.0f;
-                    int px = cx + ox + (int)(cosf(ang) * (12.0f + t * 28.0f));
-                    int py = cy + oy + (int)(sinf(ang) * (8.0f + t * 20.0f));
-                    DrawCircle(px, py, 3 - (int)(t * 2.0f), Fade((Color){ 255, 200, 120, 255 }, 1.0f - t));
+                    int px = cx + ox + (int)(cosf(ang) * (fx_hw * 0.45f + t * fx_hw * 1.15f));
+                    int py = cy + oy + (int)(sinf(ang) * (fx_hh * 0.40f + t * fx_hh * 0.95f));
+                    DrawCircle(px, py, 2 + u->level / 3 - (int)(t * 2.0f),
+                               Fade((Color){ 255, 200, 120, 255 }, 1.0f - t));
                 }
             }
 
             if (alpha > 0.15f)
-                DrawUnitHudAt(cx + ox, cy + oy, draw_hp, u->max_hp, u->level, is_teal, alpha);
+                DrawUnitHudAt(cx + ox, cy + oy, draw_hp, u->max_hp, u->level, is_teal, alpha,
+                              disp_shield, u->poisoned);
 
             if (g->combat_phase == COMBAT_HIT && is_tgt) {
                 char dmg[12];
                 float rise = g->combat_anim_t / COMBAT_HIT_DUR;
-                sprintf(dmg, "-%d", g->combat_strike_dmg);
-                DrawText(dmg, cx + ox + 22, cy + oy - 18 - (int)(rise * 16), 14,
-                         Fade((Color){ 255, 90, 90, 255 }, 1.0f - rise * 0.35f));
+                int fx_hw, fx_hh;
+                int dmg_font = 10 + u->level;
+                if (dmg_font > 18) dmg_font = 18;
+                SlimeDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
+                if (g->combat_blocked)
+                    sprintf(dmg, "0");
+                else
+                    sprintf(dmg, "-%d", g->combat_strike_dmg);
+                DrawText(dmg, cx + ox + fx_hw - 2, cy + oy - fx_hh - 4 - (int)(rise * (10 + u->level)),
+                         dmg_font, Fade((Color){ 255, 90, 90, 255 }, 1.0f - rise * 0.35f));
+            }
+            if (g->combat_phase == COMBAT_HIT && is_splash) {
+                char dmg[16];
+                float rise = g->combat_anim_t / COMBAT_HIT_DUR;
+                int fx_hw, fx_hh;
+                int sd = 0;
+                int si2;
+                int splash_font = 12 + u->level;
+                if (splash_font > 20) splash_font = 20;
+                SlimeDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
+                for (si2 = 0; si2 < g->combat_splash_n; si2++) {
+                    if (g->combat_splash_lane[si2] == lane) {
+                        sd = g->combat_splash_dmg[si2];
+                        break;
+                    }
+                }
+                sprintf(dmg, "-%d", sd);
+                DrawText(dmg, cx + ox - MeasureText(dmg, splash_font) / 2,
+                         cy + oy - fx_hh - 6 - (int)(rise * (12 + u->level)), splash_font,
+                         Fade((Color){ 255, 160, 40, 255 }, 1.0f - rise * 0.25f));
+            }
+
+            if (g->poison_tick_fx_t[side_idx][lane] > 0) {
+                char msg[16];
+                float t = 1.0f - g->poison_tick_fx_t[side_idx][lane] / POISON_TICK_FX_DUR;
+                int tick_dmg = u->poisoned * POISON_TICK_DMG;
+                sprintf(msg, "-%d", tick_dmg);
+                DrawText(msg, cx + 18, cy - 8 - (int)(t * 18), 12,
+                         Fade(COL_POISON_TX, 1.0f - t * 0.4f));
+            }
+            if (g->heal_fx_t[side_idx][lane] > 0) {
+                char msg[8];
+                float t = 1.0f - g->heal_fx_t[side_idx][lane] / HEAL_FX_DUR;
+                sprintf(msg, "+%d", HEAL_AMOUNT);
+                DrawText(msg, cx + 18, cy - 8 - (int)(t * 18), 12,
+                         Fade(COL_HEAL_TX, 1.0f - t * 0.4f));
             }
 
             if (ghost_lv && ghost_lv[lane] > 0) {
-                char m[16];
+                char m[24];
                 Color col = COL_ACCENT;
                 if (u->level >= UNIT_LV_MAX) {
-                    int heal = UNIT_HP[ghost_lv[lane]];
-                    sprintf(m, "+%d HP", heal);
+                    int hp_gain, shield_gain;
+                    CalcLv6MergeGain(u->hp, u->max_hp, ghost_lv[lane], &hp_gain, &shield_gain);
+                    if (shield_gain > 0)
+                        sprintf(m, "+%d HP +%d", hp_gain, shield_gain);
+                    else
+                        sprintf(m, "+%d HP", hp_gain);
                     col = (Color){ 80, 220, 120, 255 };
                 } else {
                     sprintf(m, "+%d", ghost_lv[lane]);
@@ -1751,12 +3330,15 @@ static void DrawBattle(Game *g)
 {
     int ghost_p[LANE_N];
     int ghost_e[LANE_N];
+    uint8_t ghost_item_p[LANE_N];
     int d;
     int p_teal = g->player_is_teal;
 
     DrawGroundBackdrop();
+    DrawReversiWinBonusVfx(g);
     memset(ghost_p, 0, sizeof(ghost_p));
     memset(ghost_e, 0, sizeof(ghost_e));
+    memset(ghost_item_p, 0, sizeof(ghost_item_p));
 
     if (!g->animating && g->combat_phase == COMBAT_IDLE && !g->residual_combat && !g->board_over &&
         g->current == CELL_PLAYER && g->hover_r >= 0 &&
@@ -1766,14 +3348,20 @@ static void DrawBattle(Game *g)
             if (flips > UNIT_LV_MAX) flips = UNIT_LV_MAX;
             ghost_p[d] = flips;
         }
+        PreviewHoverPickup(g, g->hover_r, g->hover_c, CELL_PLAYER, ghost_item_p);
     }
 
-    DrawBattleSide(g, 0, p_teal, ghost_p);
-    DrawBattleSide(g, 1, !p_teal, ghost_e);
+    DrawBattleSide(g, 0, p_teal, ghost_p, ghost_item_p);
+    DrawBattleSide(g, 1, !p_teal, ghost_e, NULL);
+    DrawReversiWinBonusBanner(g);
 
     if (g->combat_phase == COMBAT_ATTACK) {
         DrawText("ATK", SCREEN_W / 2 - MeasureText("ATK", 16) / 2,
                  UI_TOPBAR_H + 8, 16, COL_ACCENT);
+    } else if (g->combat_phase == COMBAT_STUN_SKIP) {
+        float blink = 0.4f + 0.6f * fabsf(sinf(g->combat_anim_t * 14.0f));
+        DrawText("TURN", SCREEN_W / 2 - MeasureText("TURN", 16) / 2,
+                 UI_TOPBAR_H + 8, 16, Fade(COL_ACCENT, blink));
     } else if (g->combat_phase == COMBAT_HIT) {
         DrawText("HIT", SCREEN_W / 2 - MeasureText("HIT", 16) / 2,
                  UI_TOPBAR_H + 8, 16, (Color){ 255, 120, 120, 255 });
@@ -1786,11 +3374,61 @@ static void DrawBattle(Game *g)
     }
 }
 
-static void DrawToolbarBtn(int x, int y, int w, const char *label, int enabled)
+static int ToolbarSkipHit(int mx, int my)
 {
-    Color fill = enabled ? (Color){ 24, 48, 34, 255 } : (Color){ 20, 36, 28, 255 };
-    Color edge = enabled ? COL_LEAF : Fade(COL_LEAF, 0.35f);
-    Color text = enabled ? COL_ACCENT : Fade(COL_ACCENT, 0.35f);
+    int skip_x = 12;
+    int skip_y = UI_TOPBAR_H + UI_BATTLE_H + 6;
+    int skip_w = 64;
+    int skip_h = 32;
+    return mx >= skip_x && mx < skip_x + skip_w && my >= skip_y && my < skip_y + skip_h;
+}
+
+static void TryResidualSkipInput(Game *g, Vector2 m)
+{
+    if (!g->residual_combat || g->scene != SCENE_GAME) return;
+    if (IsKeyPressed(KEY_S) ||
+        (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && ToolbarSkipHit((int)m.x, (int)m.y)))
+        RunVirtualResidualCombat(g);
+}
+
+static void ResultBtnRects(Rectangle *main_btn, Rectangle *restart_btn)
+{
+    const int main_w = 120, restart_w = 120, h = 40, gap = 16;
+    const int y = 420;
+    int total = main_w + gap + restart_w;
+    int main_x = SCREEN_W / 2 - total / 2;
+
+    *main_btn = (Rectangle){ (float)main_x, (float)y, (float)main_w, (float)h };
+    *restart_btn = (Rectangle){ (float)(main_x + main_w + gap), (float)y, (float)restart_w, (float)h };
+}
+
+static void DrawMenuBtn(Rectangle r, const char *label)
+{
+    int fs = 16;
+    int tw = MeasureText(label, fs);
+
+    DrawRectangle((int)r.x, (int)r.y, (int)r.width, (int)r.height, (Color){ 40, 90, 55, 255 });
+    DrawRectangleLinesEx(r, 2, COL_LEAF);
+    DrawText(label, (int)r.x + ((int)r.width - tw) / 2, (int)r.y + ((int)r.height - fs) / 2, fs, WHITE);
+}
+
+static void DrawToolbarBtn(int x, int y, int w, const char *label, int enabled, int battle_skip)
+{
+    Color fill, edge, text;
+
+    if (!enabled) {
+        fill = (Color){ 20, 36, 28, 255 };
+        edge = Fade(COL_LEAF, 0.35f);
+        text = Fade(COL_ACCENT, 0.35f);
+    } else if (battle_skip) {
+        fill = (Color){ 56, 22, 28, 255 };
+        edge = (Color){ 190, 72, 72, 255 };
+        text = (Color){ 255, 130, 120, 255 };
+    } else {
+        fill = (Color){ 24, 48, 34, 255 };
+        edge = COL_LEAF;
+        text = COL_ACCENT;
+    }
     DrawRectangle(x, y, w, 32, fill);
     DrawRectangleLinesEx((Rectangle){ (float)x, (float)y, (float)w, 32 }, 2, edge);
     DrawText(label, x + (w - MeasureText(label, 14)) / 2, y + 9, 14, text);
@@ -1803,10 +3441,12 @@ static void DrawBoardFrame(int ox, int oy)
     int y = oy - frame;
     int w = BOARD_PX + frame * 2;
     int h = BOARD_PX + frame * 2;
+    Color rim = (Color){ 28, 70, 45, 255 };
+
     DrawRectangle(x + 3, y + 4, w, h, Fade(BLACK, 0.35f));
     DrawRectangle(x, y, w, h, COL_WOOD_DK);
     DrawRectangle(x + 3, y + 3, w - 6, h - 6, COL_WOOD);
-    DrawRectangle(ox - 2, oy - 2, BOARD_PX + 4, BOARD_PX + 4, (Color){ 28, 70, 45, 255 });
+    DrawRectangle(ox - 2, oy - 2, BOARD_PX + 4, BOARD_PX + 4, rim);
     DrawLeaf(x + 8, y + 8, -40, COL_LEAF);
     DrawLeaf(x + 18, y + 4, 10, COL_LEAF_DK);
     DrawLeaf(x + w - 10, y + 10, 200, COL_LEAF);
@@ -1857,6 +3497,20 @@ static void DrawBoard(Game *g)
         }
     }
 
+    /* Item marks: pictogram only (not letters / not on slimes) */
+    {
+        int mi;
+        for (mi = 0; mi < g->item_mark_n; mi++) {
+            ItemMark *m = &g->item_marks[mi];
+            int cx, cy;
+            if (!m->active) continue;
+            cx = ox + m->c * cs + cs / 2;
+            cy = oy + m->r * cs + cs / 2;
+            DrawCircle(cx, cy, 11, Fade(BLACK, 0.35f));
+            DrawItemPictogram(m->type, cx, cy, 1.15f, 1.0f);
+        }
+    }
+
     for (c = 0; c < BOARD_N; c++) {
         char buf[2] = { cols[c], 0 };
         DrawText(buf, ox + c * cs + cs / 2 - 4, oy - 12, 10, Fade(WHITE, 0.7f));
@@ -1880,11 +3534,34 @@ static void DrawBoard(Game *g)
 
 void Game_Update(Game *g)
 {
-    Vector2 m = GetMousePosition();
+    Vector2 m;
     int r, c;
 
+    UpdateViewport();
+    m = GameMousePos();
+
+    if (g->scene == SCENE_GAME)
+        TickUnitFx(g, GetFrameTime());
+
+    if (g->scene == SCENE_GAME)
+        TickBoardEdgeFx(g, GetFrameTime());
+
+#if DEBUG_ITEMS
+    DebugHandleItemHotkeys(g);
+#endif
+
+    if (g->scene == SCENE_GAME && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        int mx = (int)m.x;
+        int my = (int)m.y;
+        int title_w = MeasureText("GEL REVERSI", 16);
+        /* Top-left title → return to main */
+        if (my >= 0 && my < UI_TOPBAR_H && mx >= 8 && mx < 32 + title_w + 4) {
+            g->scene = SCENE_TITLE;
+            return;
+        }
+    }
+
     if (g->scene == SCENE_TITLE) {
-        Vector2 m = GetMousePosition();
         int mx = (int)m.x, my = (int)m.y;
         /* teal stone hitbox */
         int teal_x = 150, pink_x = 330, stone_y = 370, stone_r = 36;
@@ -1916,8 +3593,22 @@ void Game_Update(Game *g)
     }
 
     if (g->scene == SCENE_RESULT) {
-        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
+        Rectangle main_btn, restart_btn;
+        ResultBtnRects(&main_btn, &restart_btn);
+
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            if (CheckCollisionPointRec(m, main_btn))
+                g->scene = SCENE_TITLE;
+            else if (CheckCollisionPointRec(m, restart_btn)) {
+                ResetBoard(g);
+                g->scene = SCENE_GAME;
+            }
+        }
+        if (IsKeyPressed(KEY_ESCAPE))
             g->scene = SCENE_TITLE;
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
+            ResetBoard(g);
+            g->scene = SCENE_GAME;
         }
         return;
     }
@@ -1926,6 +3617,9 @@ void Game_Update(Game *g)
         UpdateFlipAnim(g);
         return;
     }
+
+    TryResidualSkipInput(g, m);
+    if (g->scene != SCENE_GAME) return;
 
     if (g->combat_phase != COMBAT_IDLE) {
         UpdateCombatAnim(g);
@@ -1946,18 +3640,13 @@ void Game_Update(Game *g)
     }
 
     if (g->current == CELL_PLAYER && !g->board_over) {
-        int skip_x = 12;
-        int skip_y = UI_TOPBAR_H + UI_BATTLE_H + 6;
-        int skip_w = 64;
-        int skip_h = 32;
         int mx = (int)m.x;
         int my = (int)m.y;
-        int hit_skip = mx >= skip_x && mx < skip_x + skip_w && my >= skip_y && my < skip_y + skip_h;
 
         if (IsKeyPressed(KEY_P) || IsKeyPressed(KEY_S))
             PlayerSkipTurn(g);
         else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            if (hit_skip)
+            if (ToolbarSkipHit(mx, my))
                 PlayerSkipTurn(g);
             else if (CellAt(mx, my, &r, &c) && g->legal[r][c])
                 PlaceStone(g, r, c);
@@ -1972,7 +3661,6 @@ void Game_Update(Game *g)
 
 void Game_Draw(Game *g)
 {
-    BeginDrawing();
     ClearBackground(COL_BG);
 
     if (g->scene == SCENE_TITLE) {
@@ -2017,7 +3705,6 @@ void Game_Draw(Game *g)
         DrawText("START", start_x + (140 - MeasureText("START", 20)) / 2, start_y + 10, 20, WHITE);
         DrawText("1/2 difficulty  |  Enter to start",
                  SCREEN_W / 2 - MeasureText("1/2 difficulty  |  Enter to start", 12) / 2, 590, 12, Fade(WHITE, 0.65f));
-        EndDrawing();
         return;
     }
 
@@ -2033,8 +3720,14 @@ void Game_Draw(Game *g)
         DrawText(msg, SCREEN_W / 2 - MeasureText(msg, 40) / 2, 300, 40, col);
         sprintf(sub, "Units you %d  :  AI %d", g->player_units, g->enemy_units);
         DrawText(sub, SCREEN_W / 2 - MeasureText(sub, 18) / 2, 360, 18, WHITE);
-        DrawText("Click for title", SCREEN_W / 2 - MeasureText("Click for title", 16) / 2, 420, 16, Fade(WHITE, 0.8f));
-        EndDrawing();
+        {
+            Rectangle main_btn, restart_btn;
+            ResultBtnRects(&main_btn, &restart_btn);
+            DrawMenuBtn(main_btn, "MAIN");
+            DrawMenuBtn(restart_btn, "RESTART");
+        }
+        DrawText("Esc: main  |  Enter: restart",
+                 SCREEN_W / 2 - MeasureText("Esc: main  |  Enter: restart", 12) / 2, 480, 12, Fade(WHITE, 0.65f));
         return;
     }
 
@@ -2046,6 +3739,9 @@ void Game_Draw(Game *g)
         Color tc;
         if (g->combat_phase == COMBAT_ATTACK) {
             turn = "ATTACK!";
+            tc = COL_ACCENT;
+        } else if (g->combat_phase == COMBAT_STUN_SKIP) {
+            turn = "TURN...";
             tc = COL_ACCENT;
         } else if (g->combat_phase == COMBAT_HIT) {
             turn = "HIT!";
@@ -2066,10 +3762,20 @@ void Game_Draw(Game *g)
         DrawText(turn, SCREEN_W / 2 - MeasureText(turn, 18) / 2, 11, 18, tc);
     }
     {
-        char score[32];
+        char left[8];
+        char right[8];
+        Color pc = g->player_is_teal ? COL_TEAM_P : COL_TEAM_E;
+        Color ec = g->player_is_teal ? COL_TEAM_E : COL_TEAM_P;
+        int lx, rx, cx;
         CountUnits(g);
-        sprintf(score, "%d : %d", g->player_stones, g->enemy_stones);
-        DrawText(score, SCREEN_W - 8 - MeasureText(score, 16), 12, 16, WHITE);
+        sprintf(left, "%d", g->player_stones);
+        sprintf(right, "%d", g->enemy_stones);
+        lx = MeasureText(left, 16);
+        rx = MeasureText(right, 16);
+        cx = MeasureText(" : ", 16);
+        DrawText(left, SCREEN_W - 8 - lx - cx - rx, 12, 16, pc);
+        DrawText(" : ", SCREEN_W - 8 - cx - rx, 12, 16, WHITE);
+        DrawText(right, SCREEN_W - 8 - rx, 12, 16, ec);
     }
 
     DrawBattle(g);
@@ -2077,15 +3783,21 @@ void Game_Draw(Game *g)
     DrawRectangle(0, UI_TOPBAR_H + UI_BATTLE_H, SCREEN_W, UI_TOOLBAR_H, COL_TOOLBAR);
     {
         int tb_y = UI_TOPBAR_H + UI_BATTLE_H + 6;
-        int can_skip = !g->animating && g->combat_phase == COMBAT_IDLE && !g->residual_combat &&
+        int can_pass = !g->animating && g->combat_phase == COMBAT_IDLE && !g->residual_combat &&
                        g->current == CELL_PLAYER && !g->board_over;
-        DrawToolbarBtn(12, tb_y, 64, "SKIP", can_skip);
-        DrawToolbarBtn(SCREEN_W / 2 - 70, tb_y, 40, "x1", 1);
-        DrawToolbarBtn(SCREEN_W / 2 - 20, tb_y, 40, "M", 1);
-        DrawToolbarBtn(SCREEN_W / 2 + 30, tb_y, 40, "?", 1);
+        int show_battle_skip = g->residual_combat && g->scene == SCENE_GAME;
+        if (show_battle_skip)
+            DrawToolbarBtn(12, tb_y, 64, "SKIP", 1, 1);
+        else
+            DrawToolbarBtn(12, tb_y, 64, "PASS", can_pass, 0);
+        DrawToolbarBtn(SCREEN_W / 2 - 70, tb_y, 40, "x1", 1, 0);
+        DrawToolbarBtn(SCREEN_W / 2 - 20, tb_y, 40, "M", 1, 0);
+        DrawToolbarBtn(SCREEN_W / 2 + 30, tb_y, 40, "?", 1, 0);
+#if DEBUG_ITEMS
+        DrawText("1-7 ITEM", SCREEN_W - 78, tb_y + 8, 12, Fade(COL_ACCENT, 0.75f));
+#endif
     }
 
     DrawBoard(g);
     DrawSummonFlies(g);
-    EndDrawing();
 }

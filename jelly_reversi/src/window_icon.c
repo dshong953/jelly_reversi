@@ -5,6 +5,23 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
+#define COBJMACROS
+#define Rectangle Win32Rectangle
+#define CloseWindow Win32CloseWindow
+#define ShowCursor Win32ShowCursor
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shobjidl.h>
+#include <shlobj.h>
+#undef Rectangle
+#undef CloseWindow
+#undef ShowCursor
+#endif
+
 static void IconFillCircleHalf(Image *img, int cx, int cy, int r, Color c, int left_half)
 {
     int x, y;
@@ -80,93 +97,304 @@ static Image MakeAppIconImage(int size)
     if (eye_dx < 2) eye_dx = 2;
     IconFillCircleHalf(&img, cx, cy, r, teal, 1);
     IconFillCircleHalf(&img, cx, cy, r, pink, 0);
-    IconDrawRing(&img, cx, cy, r, 1, edge);
+    IconDrawRing(&img, cx, cy, r, 2, edge);
     IconDrawJellyEye(&img, cx - eye_dx, eye_y, eye_rad);
     IconDrawJellyEye(&img, cx + eye_dx, eye_y, eye_rad);
+    ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
     return img;
 }
 
+#if defined(_WIN32)
+static HICON CreateHIconFromImage(Image img)
+{
+    BITMAPV5HEADER bi;
+    HDC dc;
+    HBITMAP color;
+    HBITMAP mask;
+    ICONINFO ii;
+    HICON handle;
+    unsigned char *target = NULL;
+    unsigned char *source;
+    unsigned char *mask_bits;
+    int i;
+    int n;
+    int mask_stride;
+
+    if (img.data == NULL || img.width <= 0 || img.height <= 0)
+        return NULL;
+
+    ZeroMemory(&bi, sizeof(bi));
+    bi.bV5Size = sizeof(bi);
+    bi.bV5Width = img.width;
+    bi.bV5Height = -img.height;
+    bi.bV5Planes = 1;
+    bi.bV5BitCount = 32;
+    bi.bV5Compression = BI_BITFIELDS;
+    bi.bV5RedMask = 0x00ff0000;
+    bi.bV5GreenMask = 0x0000ff00;
+    bi.bV5BlueMask = 0x000000ff;
+    bi.bV5AlphaMask = 0xff000000;
+
+    dc = GetDC(NULL);
+    color = CreateDIBSection(dc, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&target, NULL, 0);
+    ReleaseDC(NULL, dc);
+    if (!color || !target)
+        return NULL;
+
+    source = (unsigned char *)img.data;
+    n = img.width * img.height;
+    for (i = 0; i < n; i++) {
+        target[0] = source[2];
+        target[1] = source[1];
+        target[2] = source[0];
+        target[3] = source[3];
+        target += 4;
+        source += 4;
+    }
+
+    /* Monochrome AND mask: 1 = transparent. Must be initialized (GLFW leaves it garbage). */
+    mask_stride = ((img.width + 15) / 16) * 2;
+    mask_bits = (unsigned char *)calloc((size_t)mask_stride * (size_t)img.height, 1);
+    if (!mask_bits) {
+        DeleteObject(color);
+        return NULL;
+    }
+    source = (unsigned char *)img.data;
+    for (i = 0; i < n; i++) {
+        int x = i % img.width;
+        int y = i / img.width;
+        unsigned char a = source[i * 4 + 3];
+        if (a < 128) {
+            int byte_index = y * mask_stride + x / 8;
+            mask_bits[byte_index] |= (unsigned char)(0x80 >> (x & 7));
+        }
+    }
+    mask = CreateBitmap(img.width, img.height, 1, 1, mask_bits);
+    free(mask_bits);
+    if (!mask) {
+        DeleteObject(color);
+        return NULL;
+    }
+
+    ZeroMemory(&ii, sizeof(ii));
+    ii.fIcon = TRUE;
+    ii.hbmMask = mask;
+    ii.hbmColor = color;
+    handle = CreateIconIndirect(&ii);
+    DeleteObject(color);
+    DeleteObject(mask);
+    return handle;
+}
+#endif
+
+void Game_InitTaskbarAppId(void)
+{
+#if defined(_WIN32)
+    /* Must run before InitWindow so the taskbar binds to this identity + EXE icon. */
+    SetCurrentProcessExplicitAppUserModelID(L"JellyReversi.App.1");
+#endif
+}
+
+#if defined(_WIN32)
+static void RefreshTaskbarButton(HWND hwnd)
+{
+    WCHAR path[MAX_PATH];
+
+    if (!hwnd) return;
+
+    /* After a rebuild the shell may keep a blank first-show snapshot.
+     * Hide/show forces it to re-query the window icon without COM deps. */
+    ShowWindow(hwnd, SW_HIDE);
+    ShowWindow(hwnd, SW_SHOW);
+
+    if (GetModuleFileNameW(NULL, path, MAX_PATH) > 0)
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, path, NULL);
+}
+#endif
+
 void Game_SetWindowIcon(void)
 {
-    Image icons[2];
-    icons[0] = MakeAppIconImage(32);
-    icons[1] = MakeAppIconImage(16);
-    SetWindowIcons(icons, 2);
-    UnloadImage(icons[0]);
-    UnloadImage(icons[1]);
+#if defined(_WIN32)
+    HWND hwnd = (HWND)GetWindowHandle();
+    HINSTANCE inst = GetModuleHandleW(NULL);
+    int cx = GetSystemMetrics(SM_CXICON);
+    int cy = GetSystemMetrics(SM_CYICON);
+    int csx = GetSystemMetrics(SM_CXSMICON);
+    int csy = GetSystemMetrics(SM_CYSMICON);
+    HICON big;
+    HICON small;
+
+    /* Do not call raylib SetWindowIcons on Win32: GLFW overwrites WM_SETICON
+     * with icons that often fail on the taskbar while the title bar still works. */
+
+    if (cx < 1) cx = 32;
+    if (cy < 1) cy = 32;
+    if (csx < 1) csx = 16;
+    if (csy < 1) csy = 16;
+
+    big = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, cx, cy, 0);
+    small = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, csx, csy, 0);
+    if (!big || !small) {
+        Image big_img = MakeAppIconImage(cx > cy ? cx : cy);
+        Image small_img = MakeAppIconImage(csx > csy ? csx : csy);
+        if (!big) big = CreateHIconFromImage(big_img);
+        if (!small) small = CreateHIconFromImage(small_img);
+        UnloadImage(big_img);
+        UnloadImage(small_img);
+    }
+
+    if (hwnd) {
+        LONG_PTR ex;
+
+        if (big) {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)big);
+            SetClassLongPtrW(hwnd, GCLP_HICON, (LONG_PTR)big);
+        }
+        if (small) {
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)small);
+            SetClassLongPtrW(hwnd, GCLP_HICONSM, (LONG_PTR)small);
+        }
+
+        ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_APPWINDOW);
+        SetWindowPos(hwnd, NULL, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        RefreshTaskbarButton(hwnd);
+    }
+#else
+    {
+        Image icons[3];
+        icons[0] = MakeAppIconImage(48);
+        icons[1] = MakeAppIconImage(32);
+        icons[2] = MakeAppIconImage(16);
+        SetWindowIcons(icons, 3);
+        UnloadImage(icons[0]);
+        UnloadImage(icons[1]);
+        UnloadImage(icons[2]);
+    }
+#endif
+}
+
+static Texture2D g_app_icon_tex;
+static int g_app_icon_tex_ready = 0;
+
+void Game_DrawAppIcon(int cx, int cy, int size)
+{
+    const float zoom = 1.28f;
+    float inset;
+    Rectangle src, dst;
+
+    if (size < 8) size = 8;
+    if (!g_app_icon_tex_ready) {
+        Image img = MakeAppIconImage(32);
+        g_app_icon_tex = LoadTextureFromImage(img);
+        UnloadImage(img);
+        g_app_icon_tex_ready = 1;
+    }
+    if (g_app_icon_tex.id == 0) return;
+
+    inset = (1.0f - 1.0f / zoom) * 0.5f;
+    src = (Rectangle){
+        g_app_icon_tex.width * inset,
+        g_app_icon_tex.height * inset,
+        g_app_icon_tex.width * (1.0f - 2.0f * inset),
+        g_app_icon_tex.height * (1.0f - 2.0f * inset)
+    };
+    dst = (Rectangle){
+        (float)(cx - size / 2),
+        (float)(cy - size / 2),
+        (float)size,
+        (float)size
+    };
+    DrawTexturePro(g_app_icon_tex, src, dst, (Vector2){ 0, 0 }, 0.0f, WHITE);
+}
+
+void Game_UnloadAppIcon(void)
+{
+    if (g_app_icon_tex_ready) {
+        UnloadTexture(g_app_icon_tex);
+        g_app_icon_tex = (Texture2D){ 0 };
+        g_app_icon_tex_ready = 0;
+    }
 }
 
 #ifdef ICON_GEN_MAIN
-static void WriteIco(const char *path, const Image *img)
+/* Embed PNG images inside ICO (Vista+). Best transparency for Explorer. */
+static void WriteIcoPngMulti(const char *path, Image *imgs, int count)
 {
     FILE *f;
-    unsigned char *and_mask;
-    int w = img->width;
-    int h = img->height;
-    int xor_size = w * h * 4;
-    int and_row = ((w + 31) / 32) * 4;
-    int and_size = and_row * h;
-    int dib_size = 40 + xor_size + and_size;
-    int offset = 6 + 16;
-    int x, y;
-    unsigned char bih[40];
+    int i;
+    int offset;
+    int *png_sizes;
+    unsigned char **pngs;
 
+    png_sizes = (int *)calloc((size_t)count, sizeof(int));
+    pngs = (unsigned char **)calloc((size_t)count, sizeof(unsigned char *));
+    if (!png_sizes || !pngs) {
+        free(png_sizes);
+        free(pngs);
+        return;
+    }
+
+    for (i = 0; i < count; i++) {
+        pngs[i] = ExportImageToMemory(imgs[i], ".png", &png_sizes[i]);
+        if (!pngs[i] || png_sizes[i] <= 0) {
+            int j;
+            for (j = 0; j < i; j++) MemFree(pngs[j]);
+            free(pngs);
+            free(png_sizes);
+            return;
+        }
+    }
+
+    offset = 6 + 16 * count;
     f = fopen(path, "wb");
-    if (!f) return;
+    if (!f) {
+        for (i = 0; i < count; i++) MemFree(pngs[i]);
+        free(pngs);
+        free(png_sizes);
+        return;
+    }
 
     fputc(0, f); fputc(0, f);
     fputc(1, f); fputc(0, f);
-    fputc(1, f); fputc(0, f);
+    fputc((unsigned char)count, f); fputc(0, f);
 
-    fputc((unsigned char)w, f);
-    fputc((unsigned char)h, f);
-    fputc(0, f);
-    fputc(0, f);
-    fputc(1, f); fputc(0, f);
-    fputc(32, f); fputc(0, f);
-    fwrite(&dib_size, 4, 1, f);
-    fwrite(&offset, 4, 1, f);
-
-    memset(bih, 0, sizeof(bih));
-    bih[0] = 40;
-    *(int *)(bih + 4) = w;
-    *(int *)(bih + 8) = h * 2;
-    *(short *)(bih + 12) = 1;
-    *(short *)(bih + 14) = 32;
-  fwrite(bih, 1, 40, f);
-
-    for (y = h - 1; y >= 0; y--) {
-        for (x = 0; x < w; x++) {
-            Color c = GetImageColor(*img, x, y);
-            unsigned char px[4] = { c.b, c.g, c.r, c.a };
-            fwrite(px, 1, 4, f);
-        }
+    for (i = 0; i < count; i++) {
+        int w = imgs[i].width;
+        int h = imgs[i].height;
+        fputc(w >= 256 ? 0 : (unsigned char)w, f);
+        fputc(h >= 256 ? 0 : (unsigned char)h, f);
+        fputc(0, f);
+        fputc(0, f);
+        fputc(1, f); fputc(0, f);
+        fputc(32, f); fputc(0, f);
+        fwrite(&png_sizes[i], 4, 1, f);
+        fwrite(&offset, 4, 1, f);
+        offset += png_sizes[i];
     }
 
-    and_mask = (unsigned char *)calloc((size_t)and_size, 1);
-    if (and_mask) {
-        for (y = 0; y < h; y++) {
-            for (x = 0; x < w; x++) {
-                Color c = GetImageColor(*img, x, y);
-                if (c.a < 128) {
-                    int row = h - 1 - y;
-                    and_mask[row * and_row + x / 8] |= (unsigned char)(0x80 >> (x & 7));
-                }
-            }
-        }
-        fwrite(and_mask, 1, (size_t)and_size, f);
-        free(and_mask);
+    for (i = 0; i < count; i++) {
+        fwrite(pngs[i], 1, (size_t)png_sizes[i], f);
+        MemFree(pngs[i]);
     }
+
     fclose(f);
+    free(pngs);
+    free(png_sizes);
 }
 
 int main(int argc, char **argv)
 {
-    Image img;
+    Image imgs[3];
     const char *out = (argc > 1) ? argv[1] : "build/app_icon.ico";
-    img = MakeAppIconImage(32);
-    WriteIco(out, &img);
-    UnloadImage(img);
+    imgs[0] = MakeAppIconImage(16);
+    imgs[1] = MakeAppIconImage(32);
+    imgs[2] = MakeAppIconImage(48);
+    WriteIcoPngMulti(out, imgs, 3);
+    UnloadImage(imgs[0]);
+    UnloadImage(imgs[1]);
+    UnloadImage(imgs[2]);
     return 0;
 }
 #endif

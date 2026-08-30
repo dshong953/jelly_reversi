@@ -1,4 +1,5 @@
 #include "game.h"
+#include "audio.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -12,7 +13,8 @@ static const int DC[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
 static const float FLIP_DUR = 0.22f;
 static const float FLIP_STAGGER = 0.07f;
 static const float TURN_HOLD = 0.45f;
-static const float POPUP_DUR = 0.9f;
+static const float POPUP_DUR = 1.15f;
+static const float POPUP_FADE_DUR = 0.22f;
 static const float COMBAT_GAP = 0.55f;
 static const float COMBAT_ATK_DUR = 0.42f;
 static const float COMBAT_HIT_DUR = 0.50f;
@@ -29,6 +31,9 @@ static const int LAYOUT_SOFT_CAP = 4; /* beyond this, allow tighter / overlap */
 /* Dev: number keys 1-7 grant items to first alive player unit. Set 0 before release. */
 #ifndef DEBUG_ITEMS
 #define DEBUG_ITEMS 1
+#endif
+#ifndef DEBUG_SKIP_RESULT
+#define DEBUG_SKIP_RESULT 1   /* Dev: 0 key jumps to result. Set 0 before release. */
 #endif
 
 enum {
@@ -62,6 +67,9 @@ static int EnemyLaneAtPoint(const Game *g, int mx, int my);
 static void TryFocusTargetInput(Game *g, Vector2 m);
 static void HandleToolbarInput(Game *g, Vector2 m);
 static void DrawHelpOverlay(void);
+static Rectangle TitleMuteRect(void);
+static void ToggleGameMute(Game *g);
+static void DrawToolbarBtn(int x, int y, int w, const char *label, int enabled, int battle_skip);
 
 static int JellyShowsPoisonTint(const Game *g, int side_idx, int lane, uint8_t items)
 {
@@ -261,15 +269,9 @@ static int TeamLevelSum(const Game *g, int si)
 
 static int ReversiWinBonusAtk(const Game *g, int si)
 {
-    int raw, bonus;
-
     if (!g->residual_combat || g->board_edge_stone_wi < 0 || si != g->board_edge_stone_wi)
         return 0;
-    raw = TeamLevelSum(g, 1 - si) - TeamLevelSum(g, si);
-    bonus = raw * BOARD_EDGE_ATK_PER_LEVEL;
-    if (bonus < BOARD_EDGE_ATK_MIN)
-        bonus = BOARD_EDGE_ATK_MIN;
-    return bonus;
+    return g->board_edge_atk;
 }
 
 static int ReversiWinBonusActiveSide(const Game *g)
@@ -295,7 +297,10 @@ static int EffectiveAtk(const Game *g, int si, const Unit *u)
 
 static void InitReversiWinBonus(Game *g)
 {
+    int wi, gap, unit_weight, my_units, opp_units, lane, shield_each;
+
     g->board_edge_stone_wi = -1;
+    g->board_edge_atk = 0;
     g->board_edge_fx_t = 0.0f;
 
     CountStones(g);
@@ -303,6 +308,36 @@ static void InitReversiWinBonus(Game *g)
         g->board_edge_stone_wi = 0;
     else if (g->enemy_stones > g->player_stones)
         g->board_edge_stone_wi = 1;
+
+    wi = g->board_edge_stone_wi;
+    if (wi < 0)
+        return;
+
+    gap = TeamLevelSum(g, 1 - wi) - TeamLevelSum(g, wi);
+    if (gap < 0)
+        gap = 0;
+    my_units = (wi == 0) ? g->player_units : g->enemy_units;
+    opp_units = (wi == 0) ? g->enemy_units : g->player_units;
+    unit_weight = opp_units - my_units;
+    if (unit_weight < 1)
+        unit_weight = 1;
+
+    g->board_edge_atk = gap * BOARD_EDGE_ATK_PER_LEVEL * unit_weight;
+    if (g->board_edge_atk < BOARD_EDGE_ATK_MIN)
+        g->board_edge_atk = BOARD_EDGE_ATK_MIN;
+
+    shield_each = gap * BOARD_EDGE_SHIELD_PER_LEVEL;
+    if (shield_each > 0) {
+        for (lane = 0; lane < LANE_N; lane++) {
+            Unit *u = &g->lanes[wi][lane];
+            if (!u->alive)
+                continue;
+            u->shield += shield_each;
+            g->shield_fx_t[wi][lane] = SHIELD_FX_DUR;
+        }
+    }
+
+    Audio_Play(SFX_FANFARE);
 }
 
 static void CountUnits(Game *g)
@@ -335,6 +370,7 @@ static void ClearLanes(Game *g)
     g->combat_fast_resolve = 0;
     g->combat_timer = 0;
     g->board_edge_stone_wi = -1;
+    g->board_edge_atk = 0;
     g->board_edge_fx_t = 0.0f;
     g->combat_phase = COMBAT_IDLE;
     g->combat_next = COMBAT_NEXT_NONE;
@@ -572,6 +608,7 @@ static void RefreshItemMarks(Game *g)
     g->item_mark_n = 0;
     memset(g->item_marks, 0, sizeof(g->item_marks));
     if (g->board_over || g->residual_combat) return;
+    if (g->board_moves < 2) return;
 
     for (lane = 0; lane < LANE_N; lane++)
         lane_order[lane] = lane;
@@ -767,7 +804,11 @@ static void TickUnitFx(Game *g, float dt)
 static void ApplyLaneItems(Game *g, int si, int lane, uint8_t mask, int merge_heal_fx)
 {
     Unit *u = &g->lanes[si][lane];
+    uint8_t applied;
     if (!u->alive || mask == 0) return;
+
+    applied = (uint8_t)(mask & (ITEM_MASK_SHIELD | ITEM_MASK_HEAL | ITEM_MASK_INVULN |
+                                 ITEM_MASK_POISON | ITEM_MASK_STUN | ITEM_MASK_AOE));
 
     if (mask & ITEM_MASK_SHIELD) {
         u->shield = SHIELD_AMOUNT;
@@ -777,6 +818,8 @@ static void ApplyLaneItems(Game *g, int si, int lane, uint8_t mask, int merge_he
         if (merge_heal_fx) {
             ApplyHeal(u, HEAL_AMOUNT);
             g->heal_fx_t[si][lane] = HEAL_FX_DUR;
+        } else {
+            applied = (uint8_t)(applied & (uint8_t)~ITEM_MASK_HEAL);
         }
     }
     if (mask & ITEM_MASK_INVULN)
@@ -787,6 +830,9 @@ static void ApplyLaneItems(Game *g, int si, int lane, uint8_t mask, int merge_he
         u->items |= ITEM_MASK_STUN;
     if (mask & ITEM_MASK_AOE)
         u->items |= ITEM_MASK_AOE;
+
+    if (applied && !g->combat_fast_resolve)
+        Audio_Play(SFX_ITEM_APPLY);
 }
 
 #if DEBUG_ITEMS
@@ -906,6 +952,7 @@ static void DebugGrantItem(Game *g, ItemId type)
             u->hp = u->max_hp - dmg;
             if (u->hp < 1) u->hp = 1;
             g->lvup_fx_t[0][lane] = LVUP_FX_DUR;
+            Audio_Play(SFX_ITEM_APPLY);
         }
         break;
     case ITEM_SHIELD:
@@ -935,6 +982,51 @@ static void DebugHandleItemHotkeys(Game *g)
     if (IsKeyPressed(KEY_FIVE))  DebugGrantItem(g, ITEM_SHIELD);
     if (IsKeyPressed(KEY_SIX))   DebugGrantItem(g, ITEM_INVULN);
     if (IsKeyPressed(KEY_SEVEN)) DebugGrantItem(g, ITEM_HEAL);
+}
+#endif
+
+static void PlayResultStinger(Game *g)
+{
+    CountStones(g);
+    if (g->result == RESULT_LOSE) {
+        Audio_Play(SFX_RESULT_LOSE);
+        return;
+    }
+    if (g->enemy_stones > g->player_stones) {
+        Audio_Play(SFX_RESULT_FANFARE_FLAT);
+        return;
+    }
+    if (g->result == RESULT_WIN)
+        Audio_Play(SFX_RESULT_FANFARE);
+    else
+        Audio_Play(SFX_RESULT_FANFARE_FLAT);
+}
+
+#if DEBUG_SKIP_RESULT
+static void DebugSkipToResult(Game *g)
+{
+    if (g->scene != SCENE_GAME) return;
+    g->board_over = 1;
+    g->residual_combat = 0;
+    g->animating = 0;
+    g->combat_phase = COMBAT_IDLE;
+    g->help_open = 0;
+    CountUnits(g);
+    if (g->player_units > g->enemy_units)
+        g->result = RESULT_WIN;
+    else if (g->enemy_units > g->player_units)
+        g->result = RESULT_LOSE;
+    else
+        g->result = RESULT_DRAW;
+    g->scene = SCENE_RESULT;
+    PlayResultStinger(g);
+}
+
+static void DebugHandleSkipResultHotkey(Game *g)
+{
+    if (g->scene != SCENE_GAME) return;
+    if (IsKeyPressed(KEY_ZERO))
+        DebugSkipToResult(g);
 }
 #endif
 
@@ -1027,8 +1119,13 @@ static void SummonOrMerge(Game *g, Cell side, int lane, int level)
         return;
     }
 
-    if (mask & ITEM_MASK_LVUP)
+    if (mask & ITEM_MASK_LVUP) {
         g->lvup_fx_t[si][lane] = LVUP_FX_DUR;
+        /* LVUP-only: ApplyLaneItems ignores LVUP bit, so play apply SFX here */
+        if (!(mask & (ITEM_MASK_SHIELD | ITEM_MASK_HEAL | ITEM_MASK_INVULN | ITEM_MASK_ATTACH)) &&
+            !g->combat_fast_resolve)
+            Audio_Play(SFX_ITEM_APPLY);
+    }
 
     /* Merge item inheritance */
     if (had_unit) {
@@ -1072,6 +1169,7 @@ static int TryEndByWipeout(Game *g)
         g->scene = SCENE_RESULT;
         g->residual_combat = 0;
         g->animating = 0;
+        PlayResultStinger(g);
         return 1;
     }
     if (g->enemy_units > 0 && g->player_units == 0) {
@@ -1079,6 +1177,7 @@ static int TryEndByWipeout(Game *g)
         g->scene = SCENE_RESULT;
         g->residual_combat = 0;
         g->animating = 0;
+        PlayResultStinger(g);
         return 1;
     }
     if (g->player_units == 0 && g->enemy_units == 0) {
@@ -1086,6 +1185,7 @@ static int TryEndByWipeout(Game *g)
         g->scene = SCENE_RESULT;
         g->residual_combat = 0;
         g->animating = 0;
+        PlayResultStinger(g);
         return 1;
     }
     return 0;
@@ -1160,8 +1260,12 @@ static void AppendSideAttackers(Game *g, Cell side)
 static void CullDeadUnit(Game *g, int side, int lane)
 {
     Unit *u = &g->lanes[side][lane];
-    if (u->alive && u->hp <= 0)
+    if (u->alive && u->hp <= 0) {
         memset(u, 0, sizeof(*u));
+        /* Focus targets enemy lanes; clear so a later summon on this lane is not focused */
+        if (side == 1 && g->focus_lane == lane)
+            g->focus_lane = -1;
+    }
 }
 
 static int CombatWipeoutCheck(Game *g)
@@ -1260,6 +1364,8 @@ static int BeginNextStrike(Game *g)
         g->combat_blocked = 0;
         g->combat_anim_t = 0;
         g->combat_phase = COMBAT_ATTACK;
+        if (!g->combat_fast_resolve)
+            Audio_Play(SFX_ATTACK);
         return 1;
     }
 
@@ -1315,12 +1421,13 @@ static void ResolveStrikeHit(Game *g)
     if (atk->alive) {
         int use_stun = (atk->items & ITEM_MASK_STUN) != 0;
         int use_poison = (atk->items & ITEM_MASK_POISON) != 0;
+        int use_aoe = (atk->items & ITEM_MASK_AOE) != 0;
 
         if (use_poison)
             tgt->poisoned += 1;
         if (use_stun)
             tgt->stunned = 1;
-        if (atk->items & ITEM_MASK_AOE) {
+        if (use_aoe) {
             int al;
             int eff_atk = EffectiveAtk(g, g->combat_atk_side, atk);
             int splash = eff_atk / 2;
@@ -1352,6 +1459,9 @@ static void ResolveStrikeHit(Game *g)
             atk->items = (uint8_t)(atk->items & (unsigned)~ITEM_MASK_STUN);
         if (use_poison)
             atk->items = (uint8_t)(atk->items & (unsigned)~ITEM_MASK_POISON);
+
+        if ((use_stun || use_poison || use_aoe) && !g->combat_fast_resolve)
+            Audio_Play(SFX_ITEM_USE);
     }
 }
 
@@ -1361,6 +1471,8 @@ static void AdvanceCombatPhase(Game *g)
         ResolveStrikeHit(g);
         g->combat_phase = COMBAT_HIT;
         g->combat_anim_t = 0;
+        if (!g->combat_fast_resolve)
+            Audio_Play(SFX_HIT);
         return;
     }
 
@@ -1369,6 +1481,8 @@ static void AdvanceCombatPhase(Game *g)
         if (tgt->alive && tgt->hp <= 0) {
             g->combat_phase = COMBAT_DEATH;
             g->combat_anim_t = 0;
+            if (!g->combat_fast_resolve)
+                Audio_Play(SFX_DEATH);
         } else {
             BeginNextStrike(g);
         }
@@ -1493,6 +1607,7 @@ static int AdvanceTurnAfterCombat(Game *g)
 
     RecomputeLegal(g);
     CountStones(g);
+    g->board_moves++;
     RefreshItemMarks(g);
     return 0;
 }
@@ -1582,8 +1697,6 @@ static void UpdateFlipAnim(Game *g)
     float dt = GetFrameTime();
     int i, all_done = 1;
 
-    if (g->popup_timer > 0) g->popup_timer -= dt;
-
     if (!g->pending_resolve) {
         for (i = 0; i < g->flip_count; i++) {
             FlipAnim *f = &g->flips[i];
@@ -1600,6 +1713,7 @@ static void UpdateFlipAnim(Game *g)
             if (!f->applied && f->t >= 0.5f) {
                 g->board[f->r][f->c] = f->to;
                 f->applied = 1;
+                Audio_PlayFlip();
                 CollectItemPickup(g, f->r, f->c, f->dir);
                 CountStones(g);
             }
@@ -1632,6 +1746,7 @@ static void PlaceStone(Game *g, int r, int c)
     Cell side = g->current;
     if (g->animating || g->residual_combat || g->combat_phase != COMBAT_IDLE) return;
     if (!IsLegalMove(g->board, r, c, side)) return;
+    Audio_Play(SFX_PLACE);
     BeginFlipSequence(g, r, c, side);
     /* clear legal highlights while animating */
     memset(g->legal, 0, sizeof(g->legal));
@@ -1938,6 +2053,13 @@ static void PlayerSkipTurn(Game *g)
     ResolveMoveOrPass(g, 0);
 }
 
+static void ReturnToTitleScreen(Game *g)
+{
+    g->help_open = 0;
+    g->scene = SCENE_TITLE;
+    g->combat_speed = SPEED_1X;
+}
+
 static void ResetBoard(Game *g)
 {
     ReseedGameRng();
@@ -1948,6 +2070,7 @@ static void ResetBoard(Game *g)
     g->board[4][4] = CELL_ENEMY;
     g->current = CELL_PLAYER;
     g->board_over = 0;
+    g->board_moves = 0;
     g->result = RESULT_NONE;
     g->hover_r = g->hover_c = -1;
     ClearAnim(g);
@@ -2000,6 +2123,7 @@ void Game_FrameInit(void)
 
 void Game_FrameShutdown(void)
 {
+    Game_UnloadAppIcon();
     if (g_frame_rt_ready) {
         UnloadRenderTexture(g_frame_rt);
         g_frame_rt_ready = 0;
@@ -2039,6 +2163,7 @@ void Game_Init(Game *g)
     g->focus_lane = -1;
     g->combat_speed = SPEED_1X;
     ResetBoard(g);
+    Audio_SetMuted(g->muted);
 }
 
 int Game_IsMuted(const Game *g)
@@ -2145,6 +2270,20 @@ static void DrawStoneScaled(int cx, int cy, int radius, int is_teal, float scale
 static void DrawStone(int cx, int cy, int radius, int is_teal)
 {
     DrawStoneScaled(cx, cy, radius, is_teal, 1.0f);
+}
+
+static void DrawToolbarSetupBadge(const Game *g)
+{
+    const char *diff = (g->difficulty == DIFF_HARD) ? "HARD" : "EASY";
+    const int fs = 11;
+    const int stone_r = 6;
+    const int gap = 5;
+    int x = 12;
+    int mid_y = UI_TOPBAR_H + UI_BATTLE_H + 22;
+    int stone_cx = x + stone_r;
+
+    DrawStone(stone_cx, mid_y, stone_r, g->player_is_teal);
+    DrawText(diff, stone_cx + stone_r + gap, mid_y - fs / 2 + 1, fs, Fade(WHITE, 0.82f));
 }
 
 static void DrawFlippingStone(const Game *g, int cx, int cy, int radius, const FlipAnim *f)
@@ -2451,14 +2590,14 @@ static void FillTri2(Vector2 a, Vector2 b, Vector2 c, Color col)
     DrawTriangle(a, c, b, col);
 }
 
-/* Classic 5-gon heater shield; max extent ~0.78*sc (fits mark circle r=11 at s~1.15). */
+/* Heater shield with vertical top sides (no top-corner flare). */
 static void DrawHeaterOutline(int cx, int cy, float sc, Vector2 out[5])
 {
     out[0] = (Vector2){ cx - 0.48f * sc, cy - 0.58f * sc }; /* top-left */
     out[1] = (Vector2){ cx + 0.48f * sc, cy - 0.58f * sc }; /* top-right */
-    out[2] = (Vector2){ cx + 0.58f * sc, cy + 0.10f * sc }; /* mid-right */
+    out[2] = (Vector2){ cx + 0.48f * sc, cy + 0.10f * sc }; /* mid-right */
     out[3] = (Vector2){ cx + 0.00f * sc, cy + 0.78f * sc }; /* bottom tip */
-    out[4] = (Vector2){ cx - 0.58f * sc, cy + 0.10f * sc }; /* mid-left */
+    out[4] = (Vector2){ cx - 0.48f * sc, cy + 0.10f * sc }; /* mid-left */
 }
 
 static void DrawItemPictogram(ItemId type, int cx, int cy, float s, float alpha)
@@ -2529,14 +2668,14 @@ static void DrawItemPictogram(ItemId type, int cx, int cy, float s, float alpha)
         Color cream = Fade((Color){ 255, 246, 214, 255 }, alpha);
         Color gold = Fade((Color){ 230, 170, 40, 255 }, alpha);
         float sc = 10.2f * s;
-        float rim_w = 1.35f * s;
+        float rim_w = 0.85f * s;
         Vector2 po[5];
         Vector2 pi[5];
         Vector2 ctr = { (float)cx, (float)cy };
         Vector2 mid_top;
         Vector2 mid_bot;
         int k;
-        if (rim_w < 1.15f) rim_w = 1.15f;
+        if (rim_w < 0.75f) rim_w = 0.75f;
         /* Slight lift so bottom tip clears the mark circle */
         cy -= (int)(0.55f * s);
         ctr.y = (float)cy;
@@ -2729,13 +2868,9 @@ static void DrawReversiWinBonusBanner(const Game *g)
     wi = ReversiWinBonusActiveSide(g);
     if (!g->residual_combat || wi < 0)
         return;
-    if (g->board_edge_fx_t > BOARD_EDGE_BANNER_FADE_DUR)
-        return;
 
     bonus = ReversiWinBonusAtk(g, wi);
-    alpha = 1.0f - g->board_edge_fx_t / BOARD_EDGE_BANNER_FADE_DUR;
-    if (alpha < 0.0f)
-        alpha = 0.0f;
+    alpha = 0.45f + 0.55f * (0.5f + 0.5f * sinf(g->board_edge_fx_t * 2.5f));
 
     TeamPlacementRect(wi, &rc);
     team = TeamColorForSide(g, wi);
@@ -2895,8 +3030,10 @@ static void BeginSummonFly(Game *g)
         delay += SUMMON_FLY_STAGGER;
     }
 
-    if (g->summon_fly_n > 0)
+    if (g->summon_fly_n > 0) {
         g->summon_flying = 1;
+        Audio_Play(SFX_SUMMON);
+    }
 }
 
 static int UpdateSummonFly(Game *g)
@@ -3271,7 +3408,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
             DrawJellyScaled(cx + ox, cy + oy, u->level, is_teal, alpha, scale_mul, side_idx != 0,
                             color_mode);
 
-            if (side_idx == 1 && lane == g->focus_lane) {
+            if (side_idx == 1 && lane == g->focus_lane && u->alive) {
                 int ring_hw, ring_hh;
                 JellyDrawExtents(u->level, scale_mul, &ring_hw, &ring_hh);
                 DrawFocusReticle(cx + ox, cy + oy, ring_hw, ring_hh);
@@ -3309,12 +3446,12 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                 }
             }
 
-            /* Stunned unit's turn: blink outline + TURN label (no lunge) */
+            /* Stunned unit's turn: blink outline + STUN label (no lunge) */
             if (is_stun_skip) {
-                float blink = 0.35f + 0.65f * fabsf(sinf(g->combat_anim_t * 14.0f));
+                float blink = 0.4f + 0.6f * fabsf(sinf((float)GetTime() * 4.2f));
                 DrawCircleLines(cx + ox, cy + oy, 24, Fade(COL_ACCENT, blink * alpha));
                 DrawCircleLines(cx + ox, cy + oy, 28, Fade(COL_ACCENT, blink * 0.7f * alpha));
-                DrawText("TURN", cx + ox - MeasureText("TURN", 12) / 2, cy + oy - 42, 12,
+                DrawText("STUN", cx + ox - MeasureText("STUN", 12) / 2, cy + oy - 42, 12,
                          Fade(COL_ACCENT, blink * alpha));
             }
 
@@ -3464,8 +3601,8 @@ static void DrawBattle(Game *g)
         DrawText("ATK", SCREEN_W / 2 - MeasureText("ATK", 16) / 2,
                  UI_TOPBAR_H + 8, 16, COL_ACCENT);
     } else if (g->combat_phase == COMBAT_STUN_SKIP) {
-        float blink = 0.4f + 0.6f * fabsf(sinf(g->combat_anim_t * 14.0f));
-        DrawText("TURN", SCREEN_W / 2 - MeasureText("TURN", 16) / 2,
+        float blink = 0.45f + 0.55f * fabsf(sinf((float)GetTime() * 4.2f));
+        DrawText("STUN", SCREEN_W / 2 - MeasureText("STUN", 16) / 2,
                  UI_TOPBAR_H + 8, 16, Fade(COL_ACCENT, blink));
     } else if (g->combat_phase == COMBAT_HIT) {
         DrawText("HIT", SCREEN_W / 2 - MeasureText("HIT", 16) / 2,
@@ -3495,7 +3632,11 @@ static Rectangle ToolbarBtnRect(ToolbarBtn btn)
 {
     int y = ToolbarBtnY();
     switch (btn) {
-    case TB_PASS_SKIP: return (Rectangle){ 12.0f, (float)y, 64.0f, 32.0f };
+    case TB_PASS_SKIP: return (Rectangle){
+        (float)(BoardOriginX() + BOARD_PX - 64),
+        (float)y,
+        64.0f, 32.0f
+    };
     case TB_SPEED:     return (Rectangle){ (float)(SCREEN_W / 2 - 70), (float)y, 40.0f, 32.0f };
     case TB_MUTE:      return (Rectangle){ (float)(SCREEN_W / 2 - 20), (float)y, 40.0f, 32.0f };
     case TB_HELP:      return (Rectangle){ (float)(SCREEN_W / 2 + 30), (float)y, 40.0f, 32.0f };
@@ -3640,6 +3781,7 @@ static void TryFocusTargetInput(Game *g, Vector2 m)
         g->focus_lane = -1;
     else
         g->focus_lane = lane;
+    Audio_Play(SFX_FOCUS);
 }
 
 static void HandleToolbarInput(Game *g, Vector2 m)
@@ -3651,27 +3793,32 @@ static void HandleToolbarInput(Game *g, Vector2 m)
     if (g->scene != SCENE_GAME || !IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) return;
 
     if (ToolbarBtnHit(TB_HELP, mx, my)) {
+        Audio_Play(SFX_CLICK);
         g->help_open = !g->help_open;
         return;
     }
     if (g->help_open) return;
 
     if (ToolbarBtnHit(TB_SPEED, mx, my)) {
+        Audio_Play(SFX_CLICK);
         g->combat_speed = (CombatSpeed)((g->combat_speed + 1) % 3);
         return;
     }
     if (ToolbarBtnHit(TB_MUTE, mx, my)) {
-        g->muted = !g->muted;
+        ToggleGameMute(g);
         return;
     }
     if (g->residual_combat && ToolbarBtnHit(TB_PASS_SKIP, mx, my)) {
+        Audio_Play(SFX_CLICK);
         RunVirtualResidualCombat(g);
         return;
     }
     can_pass = !g->animating && g->combat_phase == COMBAT_IDLE && !g->residual_combat &&
                g->current == CELL_PLAYER && !g->board_over;
-    if (can_pass && ToolbarBtnHit(TB_PASS_SKIP, mx, my))
+    if (can_pass && ToolbarBtnHit(TB_PASS_SKIP, mx, my)) {
+        Audio_Play(SFX_CLICK);
         PlayerSkipTurn(g);
+    }
 }
 
 static void DrawHelpOverlay(void)
@@ -3707,12 +3854,30 @@ static TitleSetupLayout TitleSetupLayoutGet(void)
     return L;
 }
 
-static void DrawTitleToolbarHints(void)
+static Rectangle TitleMuteRect(void)
+{
+    return (Rectangle){ (float)(SCREEN_W - 52), (float)ToolbarBtnY(), 40.0f, 32.0f };
+}
+
+static void ToggleGameMute(Game *g)
+{
+    if (!g->muted)
+        Audio_Play(SFX_CLICK);
+    g->muted = !g->muted;
+    Audio_SetMuted(g->muted);
+    if (!g->muted)
+        Audio_Play(SFX_CLICK);
+}
+
+static void DrawTitleToolbarHints(const Game *g)
 {
     const char *msg = "Choose your Color and Difficulty";
     int ty = UI_TOPBAR_H + UI_BATTLE_H + (UI_TOOLBAR_H - 14) / 2;
+    Rectangle mute_r = TitleMuteRect();
 
     DrawText(msg, SCREEN_W / 2 - MeasureText(msg, 14) / 2, ty, 14, Fade(COL_ACCENT, 0.92f));
+    DrawToolbarBtn((int)mute_r.x, ToolbarBtnY(), (int)mute_r.width, NULL, 1, 0);
+    DrawMuteIcon((int)(mute_r.x + mute_r.width / 2), (int)(mute_r.y + mute_r.height / 2), g->muted);
 }
 
 static void DrawTitleBattleHero(const Game *g)
@@ -3797,25 +3962,30 @@ static int TitleHandlePointer(Game *g, int mx, int my)
     dx = mx - L.teal_x;
     dy = my - L.stone_y;
     if (dx * dx + dy * dy <= L.stone_r * L.stone_r) {
+        Audio_Play(SFX_CLICK);
         g->player_is_teal = 1;
         return 1;
     }
     dx = mx - L.pink_x;
     dy = my - L.stone_y;
     if (dx * dx + dy * dy <= L.stone_r * L.stone_r) {
+        Audio_Play(SFX_CLICK);
         g->player_is_teal = 0;
         return 1;
     }
     if (mx >= L.easy_x && mx < L.easy_x + L.diff_w && my >= L.diff_y && my < L.diff_y + L.diff_h) {
+        Audio_Play(SFX_CLICK);
         g->difficulty = DIFF_EASY;
         return 1;
     }
     if (mx >= L.hard_x && mx < L.hard_x + L.diff_w && my >= L.diff_y && my < L.diff_y + L.diff_h) {
+        Audio_Play(SFX_CLICK);
         g->difficulty = DIFF_HARD;
         return 1;
     }
     if (mx >= L.start_x && mx < L.start_x + L.start_w &&
         my >= L.start_y && my < L.start_y + L.start_h) {
+        Audio_Play(SFX_START);
         ResetBoard(g);
         g->scene = SCENE_GAME;
         return 1;
@@ -3826,15 +3996,14 @@ static int TitleHandlePointer(Game *g, int mx, int my)
 static void TryResidualSkipInput(Game *g, Vector2 m)
 {
     if (!g->residual_combat || g->scene != SCENE_GAME) return;
-    if (IsKeyPressed(KEY_S) ||
-        (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && ToolbarSkipHit((int)m.x, (int)m.y)))
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && ToolbarSkipHit((int)m.x, (int)m.y))
         RunVirtualResidualCombat(g);
 }
 
 static void ResultBtnRects(Rectangle *main_btn, Rectangle *restart_btn)
 {
     const int main_w = 120, restart_w = 120, h = 40, gap = 16;
-    const int y = 420;
+    const int y = 440;
     int total = main_w + gap + restart_w;
     int main_x = SCREEN_W / 2 - total / 2;
 
@@ -3850,6 +4019,30 @@ static void DrawMenuBtn(Rectangle r, const char *label)
     DrawRectangle((int)r.x, (int)r.y, (int)r.width, (int)r.height, (Color){ 40, 90, 55, 255 });
     DrawRectangleLinesEx(r, 2, COL_LEAF);
     DrawText(label, (int)r.x + ((int)r.width - tw) / 2, (int)r.y + ((int)r.height - fs) / 2, fs, WHITE);
+}
+
+static void DrawResultStatLine(const char *label, int y, int fs,
+                               int p_val, int e_val, Color pc, Color ec)
+{
+    char ps[12], es[12];
+    const char *sep = " : ";
+    int x, w, lw, pw, sw, ew;
+
+    sprintf(ps, "%d", p_val);
+    sprintf(es, "%d", e_val);
+    lw = MeasureText(label, fs);
+    pw = MeasureText(ps, fs);
+    sw = MeasureText(sep, fs);
+    ew = MeasureText(es, fs);
+    w = lw + pw + sw + ew;
+    x = SCREEN_W / 2 - w / 2;
+    DrawText(label, x, y, fs, WHITE);
+    x += lw;
+    DrawText(ps, x, y, fs, pc);
+    x += pw;
+    DrawText(sep, x, y, fs, WHITE);
+    x += sw;
+    DrawText(es, x, y, fs, ec);
 }
 
 static void DrawToolbarBtn(int x, int y, int w, const char *label, int enabled, int battle_skip)
@@ -3959,17 +4152,28 @@ static void DrawBoard(Game *g)
     for (r = 0; r < BOARD_N; r++) {
         char buf[4];
         sprintf(buf, "%d", r + 1);
-        DrawText(buf, ox - 12, oy + r * cs + cs / 2 - 5, 10, Fade(WHITE, 0.7f));
+        DrawText(buf, ox - 10, oy + r * cs + cs / 2 - 5, 10, Fade(WHITE, 0.7f));
     }
 
-    /* flip count popup */
+    /* flip count popup: hold clearly, then quick fade (above toolbar, full-width bg) */
     if (g->popup_timer > 0 && g->last_flip_total > 0) {
         char msg[32];
-        float a = g->popup_timer / POPUP_DUR;
-        int py = oy - 28 - (int)((1.0f - a) * 12);
+        float a;
+        int px = SCREEN_W / 2;
+        int py = UI_TOPBAR_H + UI_BATTLE_H - 20;
+        const int fs = 14;
+        int tw;
+
+        if (g->popup_timer > POPUP_FADE_DUR)
+            a = 1.0f;
+        else {
+            a = g->popup_timer / POPUP_FADE_DUR;
+            py -= (int)((1.0f - a) * 6.0f);
+        }
         sprintf(msg, "+%d FLIP", g->last_flip_total);
-        DrawRectangle(ox + BOARD_PX / 2 - 50, py - 2, 100, 22, Fade(BLACK, 0.55f * a));
-        DrawText(msg, ox + BOARD_PX / 2 - MeasureText(msg, 18) / 2, py, 18, Fade(COL_ACCENT, a));
+        tw = MeasureText(msg, fs);
+        DrawRectangle(px - tw / 2 - 8, py - 2, tw + 16, fs + 6, Fade(BLACK, 0.55f * a));
+        DrawText(msg, px - tw / 2, py, fs, Fade(COL_ACCENT, a));
     }
 }
 
@@ -3980,9 +4184,13 @@ void Game_Update(Game *g)
 
     UpdateViewport();
     m = GameMousePos();
+    Audio_Update();
 
     if (g->scene == SCENE_GAME)
         TickUnitFx(g, GetFrameTime());
+
+    if (g->scene == SCENE_GAME && g->popup_timer > 0)
+        g->popup_timer -= GetFrameTime();
 
     if (g->scene == SCENE_GAME)
         TickBoardEdgeFx(g, GetFrameTime());
@@ -3990,15 +4198,18 @@ void Game_Update(Game *g)
 #if DEBUG_ITEMS
     DebugHandleItemHotkeys(g);
 #endif
+#if DEBUG_SKIP_RESULT
+    DebugHandleSkipResultHotkey(g);
+#endif
 
     if (g->scene == SCENE_GAME && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         int mx = (int)m.x;
         int my = (int)m.y;
         int title_w = MeasureText("JELLY REVERSI", 16);
         /* Top-left title → return to main */
-        if (my >= 0 && my < UI_TOPBAR_H && mx >= 8 && mx < 32 + title_w + 4) {
-            g->help_open = 0;
-            g->scene = SCENE_TITLE;
+        if (my >= 0 && my < UI_TOPBAR_H && mx >= 8 && mx < 38 + title_w + 4) {
+            Audio_Play(SFX_CLICK);
+            ReturnToTitleScreen(g);
             return;
         }
     }
@@ -4026,15 +4237,12 @@ void Game_Update(Game *g)
 
     if (g->scene == SCENE_TITLE) {
         int mx = (int)m.x, my = (int)m.y;
-        TitleHandlePointer(g, mx, my);
-        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
-            ResetBoard(g);
-            g->scene = SCENE_GAME;
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+            CheckCollisionPointRec(m, TitleMuteRect())) {
+            ToggleGameMute(g);
+            return;
         }
-        if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A)) g->player_is_teal = 1;
-        if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D)) g->player_is_teal = 0;
-        if (IsKeyPressed(KEY_ONE) || IsKeyPressed(KEY_UP)) g->difficulty = DIFF_EASY;
-        if (IsKeyPressed(KEY_TWO) || IsKeyPressed(KEY_DOWN)) g->difficulty = DIFF_HARD;
+        TitleHandlePointer(g, mx, my);
         return;
     }
 
@@ -4044,20 +4252,13 @@ void Game_Update(Game *g)
 
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             if (CheckCollisionPointRec(m, main_btn)) {
-                g->help_open = 0;
-                g->scene = SCENE_TITLE;
+                Audio_Play(SFX_CLICK);
+                ReturnToTitleScreen(g);
             } else if (CheckCollisionPointRec(m, restart_btn)) {
+                Audio_Play(SFX_START);
                 ResetBoard(g);
                 g->scene = SCENE_GAME;
             }
-        }
-        if (IsKeyPressed(KEY_ESCAPE)) {
-            g->help_open = 0;
-            g->scene = SCENE_TITLE;
-        }
-        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
-            ResetBoard(g);
-            g->scene = SCENE_GAME;
         }
         return;
     }
@@ -4092,9 +4293,7 @@ void Game_Update(Game *g)
         int mx = (int)m.x;
         int my = (int)m.y;
 
-        if (IsKeyPressed(KEY_P) || IsKeyPressed(KEY_S))
-            PlayerSkipTurn(g);
-        else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             if (CellAt(mx, my, &r, &c) && g->legal[r][c])
                 PlaceStone(g, r, c);
         }
@@ -4111,48 +4310,45 @@ void Game_Draw(Game *g)
     ClearBackground(COL_BG);
 
     if (g->scene == SCENE_TITLE) {
-        TitleSetupLayout L = TitleSetupLayoutGet();
         DrawGroundBackdrop();
         DrawRectangle(0, 0, SCREEN_W, UI_TOPBAR_H, COL_TOPBAR);
         DrawTitleBattleHero(g);
         DrawRectangle(0, UI_TOPBAR_H + UI_BATTLE_H, SCREEN_W, UI_TOOLBAR_H, COL_TOOLBAR);
-        DrawTitleToolbarHints();
+        DrawTitleToolbarHints(g);
         DrawRectangle(0, UI_TOPBAR_H + UI_BATTLE_H + UI_TOOLBAR_H, SCREEN_W,
                       SCREEN_H - (UI_TOPBAR_H + UI_BATTLE_H + UI_TOOLBAR_H),
                       Fade(COL_TOPBAR, 0.45f));
         DrawTitleSetupMenu(g);
-        DrawText("1/2 difficulty  |  Enter to start",
-                 SCREEN_W / 2 - MeasureText("1/2 difficulty  |  Enter to start", 12) / 2,
-                 L.start_y + L.start_h + 18, 12, Fade(WHITE, 0.65f));
         return;
     }
 
     if (g->scene == SCENE_RESULT) {
         const char *msg = "DRAW";
         Color col = COL_ACCENT;
-        char sub[64];
+        Color pc = g->player_is_teal ? COL_TEAM_P : COL_TEAM_E;
+        Color ec = g->player_is_teal ? COL_TEAM_E : COL_TEAM_P;
+
         CountUnits(g);
-        if (g->result == RESULT_WIN) { msg = "YOU WIN"; col = g->player_is_teal ? COL_TEAM_P : COL_TEAM_E; }
-        if (g->result == RESULT_LOSE) { msg = "YOU LOSE"; col = g->player_is_teal ? COL_TEAM_E : COL_TEAM_P; }
+        CountStones(g);
+        if (g->result == RESULT_WIN) { msg = "YOU WIN"; col = pc; }
+        if (g->result == RESULT_LOSE) { msg = "YOU LOSE"; col = ec; }
         DrawGroundBackdrop();
         DrawRectangle(0, 0, SCREEN_W, SCREEN_H, Fade(BLACK, 0.65f));
-        DrawText(msg, SCREEN_W / 2 - MeasureText(msg, 40) / 2, 300, 40, col);
-        sprintf(sub, "Units you %d  :  AI %d", g->player_units, g->enemy_units);
-        DrawText(sub, SCREEN_W / 2 - MeasureText(sub, 18) / 2, 360, 18, WHITE);
+        DrawText(msg, SCREEN_W / 2 - MeasureText(msg, 40) / 2, 280, 40, col);
+        DrawResultStatLine("Units ", 340, 18, g->player_units, g->enemy_units, pc, ec);
+        DrawResultStatLine("Reversi ", 372, 18, g->player_stones, g->enemy_stones, pc, ec);
         {
             Rectangle main_btn, restart_btn;
             ResultBtnRects(&main_btn, &restart_btn);
             DrawMenuBtn(main_btn, "MAIN");
             DrawMenuBtn(restart_btn, "RESTART");
         }
-        DrawText("Esc: main  |  Enter: restart",
-                 SCREEN_W / 2 - MeasureText("Esc: main  |  Enter: restart", 12) / 2, 480, 12, Fade(WHITE, 0.65f));
         return;
     }
 
     DrawRectangle(0, 0, SCREEN_W, UI_TOPBAR_H, COL_TOPBAR);
-    DrawCircle(18, UI_TOPBAR_H / 2, 8, g->player_is_teal ? COL_TEAM_P : COL_TEAM_E);
-    DrawText("JELLY REVERSI", 32, 12, 16, WHITE);
+    Game_DrawAppIcon(20, UI_TOPBAR_H / 2, 24);
+    DrawText("JELLY REVERSI", 38, 12, 16, WHITE);
     {
         const char *turn;
         Color tc;
@@ -4160,7 +4356,7 @@ void Game_Draw(Game *g)
             turn = "ATTACK!";
             tc = COL_ACCENT;
         } else if (g->combat_phase == COMBAT_STUN_SKIP) {
-            turn = "TURN...";
+            turn = "STUN...";
             tc = COL_ACCENT;
         } else if (g->combat_phase == COMBAT_HIT) {
             turn = "HIT!";
@@ -4201,28 +4397,28 @@ void Game_Draw(Game *g)
 
     DrawRectangle(0, UI_TOPBAR_H + UI_BATTLE_H, SCREEN_W, UI_TOOLBAR_H, COL_TOOLBAR);
     {
-        int tb_y = ToolbarBtnY();
-        int can_pass = !g->animating && g->combat_phase == COMBAT_IDLE && !g->residual_combat &&
-                       g->current == CELL_PLAYER && !g->board_over;
-        int show_battle_skip = g->residual_combat && g->scene == SCENE_GAME;
         Rectangle speed_r = ToolbarBtnRect(TB_SPEED);
         Rectangle mute_r = ToolbarBtnRect(TB_MUTE);
         Rectangle help_r = ToolbarBtnRect(TB_HELP);
-        if (show_battle_skip)
-            DrawToolbarBtn(12, tb_y, 64, "SKIP", 1, 1);
-        else
-            DrawToolbarBtn(12, tb_y, 64, "PASS", can_pass, 0);
-        DrawToolbarBtn((int)speed_r.x, tb_y, (int)speed_r.width, SpeedLabel(g->combat_speed), 1, 0);
-        DrawToolbarBtn((int)mute_r.x, tb_y, (int)mute_r.width, NULL, 1, 0);
+        DrawToolbarSetupBadge(g);
+        DrawToolbarBtn((int)speed_r.x, (int)speed_r.y, (int)speed_r.width, SpeedLabel(g->combat_speed), 1, 0);
+        DrawToolbarBtn((int)mute_r.x, (int)mute_r.y, (int)mute_r.width, NULL, 1, 0);
         DrawMuteIcon((int)(mute_r.x + mute_r.width / 2), (int)(mute_r.y + mute_r.height / 2), g->muted);
-        DrawToolbarBtn((int)help_r.x, tb_y, (int)help_r.width, "?", 1, 0);
-#if DEBUG_ITEMS
-        DrawText("1-7 ITEM", SCREEN_W - 78, tb_y + 8, 12, Fade(COL_ACCENT, 0.75f));
-#endif
+        DrawToolbarBtn((int)help_r.x, (int)help_r.y, (int)help_r.width, "?", 1, 0);
     }
 
     DrawBoard(g);
     DrawSummonFlies(g);
+    {
+        int can_pass = !g->animating && g->combat_phase == COMBAT_IDLE && !g->residual_combat &&
+                       g->current == CELL_PLAYER && !g->board_over;
+        int show_battle_skip = g->residual_combat && g->scene == SCENE_GAME;
+        Rectangle pass_r = ToolbarBtnRect(TB_PASS_SKIP);
+        if (show_battle_skip)
+            DrawToolbarBtn((int)pass_r.x, (int)pass_r.y, (int)pass_r.width, "SKIP", 1, 1);
+        else
+            DrawToolbarBtn((int)pass_r.x, (int)pass_r.y, (int)pass_r.width, "PASS", can_pass, 0);
+    }
 
     if (g->help_open)
         DrawHelpOverlay();

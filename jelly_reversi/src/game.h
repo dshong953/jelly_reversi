@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-/* Phase 4: othello + summon/merge + combat + items + options */
+/* Phase 5: othello + summon/merge + combat + items + options + audio */
 
 #define SCREEN_W 480
 #define SCREEN_H 800
@@ -24,9 +24,9 @@
 #define SHIELD_AMOUNT 20
 #define HEAL_AMOUNT 10
 #define POISON_TICK_DMG 4
-#define BOARD_EDGE_ATK_PER_LEVEL 1
+#define BOARD_EDGE_ATK_PER_LEVEL 2
 #define BOARD_EDGE_ATK_MIN       1   /* stone winner floor when level sum is not behind */
-#define BOARD_EDGE_BANNER_FADE_DUR 2.0f
+#define BOARD_EDGE_SHIELD_PER_LEVEL 4
 #define ITEM_MARK_CHANCE 12          /* flat % per flip candidate stone */
 
 typedef enum {
@@ -146,6 +146,7 @@ typedef struct {
     int hover_r, hover_c;
     int player_stones;
     int enemy_stones;
+    int board_moves;       /* completed othello plies; <2 = no item marks (both openers) */
 
     /* flip / turn-gap animation */
     int animating;
@@ -175,6 +176,7 @@ typedef struct {
     int combat_fast_resolve; /* skip combat VFX (virtual residual resolve) */
     float combat_timer;     /* delay between residual rounds */
     int board_edge_stone_wi; /* stone-count winner at board end, -1 tie/none */
+    int board_edge_atk;      /* locked ATK bonus for stone winner (0 if none) */
     float board_edge_fx_t;  /* residual VFX elapsed time */
     int player_units;
     int enemy_units;
@@ -228,6 +230,9 @@ void Game_FrameInit(void);
 void Game_FrameShutdown(void);
 void Game_FrameBegin(void);
 void Game_FrameEnd(void);
+void Game_InitTaskbarAppId(void);
 void Game_SetWindowIcon(void);
+void Game_DrawAppIcon(int cx, int cy, int size);
+void Game_UnloadAppIcon(void);
 
 #endif

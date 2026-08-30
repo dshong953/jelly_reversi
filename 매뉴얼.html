@@ -1,9 +1,9 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="ko">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Gel Reversi (젤리버시) — 게임 매뉴얼</title>
+  <title>Jelly Reversi (젤리버시) — 게임 매뉴얼</title>
   <style>
     :root {
       --bg: #0e1612;
@@ -202,16 +202,16 @@
     .pill.cut { background: #3a2020; color: #f0a0a0; }
     .pill.phase { background: #203040; color: #9ec9ff; }
 
-    .slime {
+    .jelly {
       width: 36px; height: 30px;
       border-radius: 50% 50% 42% 42%;
       display: inline-block;
       position: relative;
       vertical-align: middle;
     }
-    .slime.teal { background: radial-gradient(circle at 35% 28%, var(--teal-hi), var(--teal)); }
-    .slime.pink { background: radial-gradient(circle at 35% 28%, var(--pink-hi), var(--pink)); }
-    .slime::after {
+    .jelly.teal { background: radial-gradient(circle at 35% 28%, var(--teal-hi), var(--teal)); }
+    .jelly.pink { background: radial-gradient(circle at 35% 28%, var(--pink-hi), var(--pink)); }
+    .jelly::after {
       content: "";
       position: absolute;
       width: 5px; height: 5px; border-radius: 50%;
@@ -410,16 +410,16 @@
       flex-wrap: wrap;
       padding: 8px 0;
     }
-    .slime-box {
+    .jelly-box {
       text-align: center;
       font-size: 11px;
       color: var(--muted);
     }
-    .slime.lv1 { width: 22px; height: 18px; }
-    .slime.lv2 { width: 28px; height: 22px; }
-    .slime.lv3 { width: 34px; height: 26px; }
-    .slime.lv5 { width: 44px; height: 34px; }
-    .slime.lv5::before {
+    .jelly.lv1 { width: 22px; height: 18px; }
+    .jelly.lv2 { width: 28px; height: 22px; }
+    .jelly.lv3 { width: 34px; height: 26px; }
+    .jelly.lv5 { width: 44px; height: 34px; }
+    .jelly.lv5::before {
       content: "";
       position: absolute;
       top: -6px; left: 50%;
@@ -520,7 +520,7 @@
 <body>
   <div class="stage">
     <nav>
-      <div class="brand">Gel Reversi</div>
+      <div class="brand">Jelly Reversi</div>
       <div class="sub">젤리버시 · Manual · 16:9</div>
       <a href="#overview">1. 한눈에 보기</a>
       <a href="#screen">2. 화면 구성</a>
@@ -537,7 +537,7 @@
     <main>
       <section id="overview">
         <h2>1. 한눈에 보기</h2>
-        <p><strong>Gel Reversi (젤리버시)</strong>는 오셀로로 판을 짜고, 뒤집은 방향마다 슬라임을 소환·머지하며, 상단에서 자동 전투로 승패를 가르는 게임입니다.</p>
+        <p><strong>Jelly Reversi (젤리버시)</strong>는 오셀로로 판을 짜고, 뒤집은 방향마다 젤리을 소환·머지하며, 상단에서 자동 전투로 승패를 가르는 게임입니다.</p>
         <div class="fig">
           <div class="concept">
             <div class="box">
@@ -556,19 +556,19 @@
             </div>
             <div class="arr">→</div>
             <div class="box">
-              <span class="slime teal lv2"></span>
-              <span class="slime teal lv3"></span>
+              <span class="jelly teal lv2"></span>
+              <span class="jelly teal lv3"></span>
               <div style="margin-top:6px">방향별 소환</div>
             </div>
             <div class="arr">→</div>
             <div class="box">
-              <span class="slime teal lv3"></span>
+              <span class="jelly teal lv3"></span>
               <span style="color:var(--danger);font-weight:700"> VS </span>
-              <span class="slime pink lv2 target-ring"></span>
+              <span class="jelly pink lv2 target-ring"></span>
               <div style="margin-top:6px">자동 전투</div>
             </div>
           </div>
-          <p class="fig-cap">보드에서 판을 짜고 → 슬라임을 키우고 → 전멸로 승리</p>
+          <p class="fig-cap">보드에서 판을 짜고 → 젤리을 키우고 → 전멸로 승리</p>
         </div>
         <div class="grid-2" style="margin-top:14px">
           <div class="card">
@@ -576,7 +576,7 @@
             <ul>
               <li>위험한 자리(C/X)에 욕심내며 아이템을 먹는 손맛</li>
               <li>한 수로 여러 라인 소환 → 전황 급변</li>
-              <li>같은 라인 머지로 고레벨 슬라임 육성</li>
+              <li>같은 라인 머지로 고레벨 젤리 육성</li>
             </ul>
           </div>
           <div class="card">
@@ -598,9 +598,9 @@
           <div class="layout-demo" aria-label="인게임 레이아웃">
             <div class="ld-top">탑바 · 제목 / YOUR TURN / 점수</div>
             <div class="ld-battle">
-              <div><span class="slime teal"></span> 플레이어 레인</div>
+              <div><span class="jelly teal"></span> 플레이어 레인</div>
               <div>VS</div>
-              <div><span class="slime pink"></span> 적 레인 · 타겟링</div>
+              <div><span class="jelly pink"></span> 적 레인 · 타겟링</div>
             </div>
             <div class="ld-tool">×2 · 음소거 · ?</div>
             <div class="ld-board">8×8 오셀로 · 합법수 · 아이템 마크 · 소환 예상</div>
@@ -610,7 +610,7 @@
             <table>
               <tr><th>영역</th><th>하는 일</th></tr>
               <tr><td>탑바</td><td>턴·점수·브랜드</td></tr>
-              <tr><td>전투</td><td>슬라임 HP/레벨, 포커스 타겟</td></tr>
+              <tr><td>전투</td><td>젤리 HP/레벨, 포커스 타겟</td></tr>
               <tr><td>툴바</td><td>배속 / 음소거 / 도움말</td></tr>
               <tr><td>보드</td><td>착수, 뒤집기, 아이템 획득</td></tr>
             </table>
@@ -625,7 +625,7 @@
             <span>① <span class="item-gem"></span> 아이템</span><span class="arrow">→</span>
             <span>② <span class="disc teal" style="display:inline-block;vertical-align:-4px"></span> 배치</span><span class="arrow">→</span>
             <span>③ 뒤집기+소환</span><span class="arrow">→</span>
-            <span>④ <span class="slime teal lv1" style="transform:scale(.7)"></span> 전투</span><span class="arrow">→</span>
+            <span>④ <span class="jelly teal lv1" style="transform:scale(.7)"></span> 전투</span><span class="arrow">→</span>
             <span>⑤ AI</span>
           </div>
           <p class="fig-cap">한 턴의 흐름 · 패스 시 ②③ 생략 후 ④만</p>
@@ -640,10 +640,10 @@
 
       <section id="othello">
         <h2>4. 오셀로 ↔ 소환</h2>
-        <p>한 칸에 돌을 두면, <strong>뒤집기가 난 직선(라인)마다</strong> 슬라임이 1마리 나옵니다. 그 라인에서 뒤집은 분홍 개수 = 레벨.</p>
+        <p>한 칸에 돌을 두면, <strong>뒤집기가 난 직선(라인)마다</strong> 젤리이 1마리 나옵니다. 그 라인에서 뒤집은 분홍 개수 = 레벨.</p>
 
         <div class="fig">
-          <h4 style="text-align:center;color:var(--leaf);font-size:14px;margin-bottom:12px">예시: 한 수로 라인 3개 → 슬라임 3마리</h4>
+          <h4 style="text-align:center;color:var(--leaf);font-size:14px;margin-bottom:12px">예시: 한 수로 라인 3개 → 젤리 3마리</h4>
           <div class="summon-demo">
             <div class="summon-board-wrap">
               <div class="summon-board" aria-label="소환 예시 보드">
@@ -696,8 +696,8 @@
                 <div>
                   <strong style="color:#5dade2">파란 라인 (← 서쪽)</strong><br>
                   분홍 <strong>2</strong>개 뒤집힘 →
-                  <span class="slime teal lv2" style="transform:scale(.8);margin:0 4px"></span>
-                  <strong>슬라임 Lv2</strong>
+                  <span class="jelly teal lv2" style="transform:scale(.8);margin:0 4px"></span>
+                  <strong>젤리 Lv2</strong>
                 </div>
               </div>
               <div class="leg-row">
@@ -705,8 +705,8 @@
                 <div>
                   <strong style="color:#f5b041">주황 라인 (↑ 북쪽)</strong><br>
                   분홍 <strong>2</strong>개 뒤집힘 →
-                  <span class="slime teal lv2" style="transform:scale(.8);margin:0 4px"></span>
-                  <strong>슬라임 Lv2</strong>
+                  <span class="jelly teal lv2" style="transform:scale(.8);margin:0 4px"></span>
+                  <strong>젤리 Lv2</strong>
                 </div>
               </div>
               <div class="leg-row">
@@ -714,13 +714,13 @@
                 <div>
                   <strong style="color:#af7ac5">보라 라인 (↗ 대각)</strong><br>
                   분홍 <strong>1</strong>개 뒤집힘 →
-                  <span class="slime teal lv1" style="transform:scale(.8);margin:0 4px"></span>
-                  <strong>슬라임 Lv1</strong>
+                  <span class="jelly teal lv1" style="transform:scale(.8);margin:0 4px"></span>
+                  <strong>젤리 Lv1</strong>
                 </div>
               </div>
               <div class="leg-row" style="border-color:var(--accent)">
                 <div style="font-size:18px;color:var(--accent)">Σ</div>
-                <div>이번 수 결과: <strong>슬라임 3마리</strong> (라인 수 = 소환 수)</div>
+                <div>이번 수 결과: <strong>젤리 3마리</strong> (라인 수 = 소환 수)</div>
               </div>
             </div>
           </div>
@@ -736,7 +736,7 @@
             </div>
             <div class="step">
               <div class="n">3. 소환</div>
-              라인마다 슬라임 1마리. 레벨 = 그 라인에서 뒤집은 개수 (1~6).
+              라인마다 젤리 1마리. 레벨 = 그 라인에서 뒤집은 개수 (1~6).
             </div>
           </div>
         </div>
@@ -744,18 +744,18 @@
         <div class="fig" style="margin-top:14px">
           <h4 style="text-align:center;color:var(--leaf);font-size:13px;margin-bottom:4px">같은 라인에 다시 소환되면 → 머지</h4>
           <div class="merge-demo">
-            <div class="slime-box">
-              <div class="slime teal lv2"></div>
+            <div class="jelly-box">
+              <div class="jelly teal lv2"></div>
               <div>기존 레인W<br>Lv2 (피해 4)</div>
             </div>
             <div class="op">+</div>
-            <div class="slime-box">
-              <div class="slime teal lv3"></div>
+            <div class="jelly-box">
+              <div class="jelly teal lv3"></div>
               <div>또 레인W<br>이번 Lv3</div>
             </div>
             <div class="op">=</div>
-            <div class="slime-box">
-              <div class="slime teal lv5"></div>
+            <div class="jelly-box">
+              <div class="jelly teal lv5"></div>
               <div>머지 Lv5<br>피해 4 유지</div>
             </div>
           </div>
@@ -767,8 +767,8 @@
             <h4>한 줄 요약</h4>
             <ul>
               <li><strong>라인</strong> = 착수 칸에서 뻗은 8방향 직선</li>
-              <li><strong>라인 1개</strong> = 슬라임 1마리</li>
-              <li><strong>뒤집힌 수</strong> = 그 슬라임의 레벨</li>
+              <li><strong>라인 1개</strong> = 젤리 1마리</li>
+              <li><strong>뒤집힌 수</strong> = 그 젤리의 레벨</li>
               <li>이미 나온 유닛은 돌 색이 바뀌어도 안 바뀜</li>
             </ul>
           </div>
@@ -788,15 +788,15 @@
         <div class="fig">
           <div class="lane-map">
             <div class="lanes">
-              <div class="lane"><span class="slime teal lv2"></span><div class="hpbar"><i style="width:80%"></i></div> Lv2</div>
-              <div class="lane on"><span class="slime teal lv3"></span><div class="hpbar"><i style="width:60%"></i></div> 공격중</div>
-              <div class="lane"><span class="slime teal lv1"></span><div class="hpbar"><i style="width:100%"></i></div> Lv1</div>
+              <div class="lane"><span class="jelly teal lv2"></span><div class="hpbar"><i style="width:80%"></i></div> Lv2</div>
+              <div class="lane on"><span class="jelly teal lv3"></span><div class="hpbar"><i style="width:60%"></i></div> 공격중</div>
+              <div class="lane"><span class="jelly teal lv1"></span><div class="hpbar"><i style="width:100%"></i></div> Lv1</div>
             </div>
             <div style="text-align:center;color:var(--accent);font-weight:700">동시<br>1라운드</div>
             <div class="lanes">
-              <div class="lane"><span class="slime pink lv1"></span><div class="hpbar"><i style="width:40%"></i></div> 최저HP</div>
-              <div class="lane on"><span class="slime pink lv3 target-ring"></span><div class="hpbar"><i style="width:70%"></i></div> 포커스</div>
-              <div class="lane"><span class="slime pink lv2"></span><div class="hpbar"><i style="width:90%"></i></div> Lv2</div>
+              <div class="lane"><span class="jelly pink lv1"></span><div class="hpbar"><i style="width:40%"></i></div> 최저HP</div>
+              <div class="lane on"><span class="jelly pink lv3 target-ring"></span><div class="hpbar"><i style="width:70%"></i></div> 포커스</div>
+              <div class="lane"><span class="jelly pink lv2"></span><div class="hpbar"><i style="width:90%"></i></div> Lv2</div>
             </div>
           </div>
           <p class="fig-cap">빨간 링 = 플레이어 클릭 타겟 · 없으면 최저 HP 우선</p>
@@ -857,7 +857,7 @@
             </div>
             <div class="arr">→ 밟기 →</div>
             <div class="box">
-              <span class="slime teal lv3"></span>
+              <span class="jelly teal lv3"></span>
               <div style="margin-top:4px"><span class="item-gem"></span> 독 · 광역 …</div>
               <div style="margin-top:6px">해당 라인 유닛에 부착</div>
             </div>
@@ -887,13 +887,13 @@
         <h2>7. 비주얼·조작</h2>
         <div class="fig">
           <div class="merge-demo">
-            <div class="slime-box"><div class="slime teal lv1"></div><div>Lv1</div></div>
-            <div class="slime-box"><div class="slime teal lv2"></div><div>Lv2</div></div>
-            <div class="slime-box"><div class="slime teal lv3"></div><div>Lv3</div></div>
-            <div class="slime-box"><div class="slime teal lv5"></div><div>Lv5+</div></div>
+            <div class="jelly-box"><div class="jelly teal lv1"></div><div>Lv1</div></div>
+            <div class="jelly-box"><div class="jelly teal lv2"></div><div>Lv2</div></div>
+            <div class="jelly-box"><div class="jelly teal lv3"></div><div>Lv3</div></div>
+            <div class="jelly-box"><div class="jelly teal lv5"></div><div>Lv5+</div></div>
             <div class="op">|</div>
-            <div class="slime-box"><div class="slime pink lv2"></div><div>적 팀</div></div>
-            <div class="slime-box"><div class="disc teal" style="width:22px;height:22px;margin:4px auto"></div><div>돌=팀색</div></div>
+            <div class="jelly-box"><div class="jelly pink lv2"></div><div>적 팀</div></div>
+            <div class="jelly-box"><div class="disc teal" style="width:22px;height:22px;margin:4px auto"></div><div>돌=팀색</div></div>
           </div>
           <p class="fig-cap">팀 색 통일 · 레벨은 크기·돌기만 변화 · 돌도 같은 팔레트</p>
         </div>
@@ -910,7 +910,7 @@
             <h4>조작·QOL</h4>
             <ul>
               <li>타이틀에서 색 선택</li>
-              <li>적 슬라임 클릭 = 포커스</li>
+              <li>적 젤리 클릭 = 포커스</li>
               <li>배속 · 음소거 · 툴팁</li>
               <li>뒤집기 연출 + 턴 전환 텀</li>
             </ul>
@@ -958,8 +958,8 @@
           <tr><td><code>3.최종명세.md</code></td><td>규칙·수치 원본</td></tr>
           <tr><td><code>ingame_mockup.html</code></td><td>인게임 UI 비율·팀색 샘플</td></tr>
           <tr><td><code>ingame_mockup.png</code></td><td>분위기 참고 (빌드 미포함)</td></tr>
-          <tr><td><code>gel_reversi/</code></td><td>Raylib 구현 (Gel Reversi)</td></tr>
-          <tr><td><code>gel_reversi/PHASES.md</code></td><td>구현 단계</td></tr>
+          <tr><td><code>jelly_reversi/</code></td><td>Raylib 구현 (Jelly Reversi)</td></tr>
+          <tr><td><code>jelly_reversi/PHASES.md</code></td><td>구현 단계</td></tr>
           <tr><td><code>1.기획.md</code> / <code>2.기획_보완질문.md</code></td><td>초기 기획·답변</td></tr>
         </table>
         <p class="foot">이 HTML은 기획·목업·명세를 한데 모은 읽기용 매뉴얼입니다. 수치 충돌 시 <code>3.최종명세.md</code>를 우선합니다.</p>

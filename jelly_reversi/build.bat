@@ -22,15 +22,27 @@ if errorlevel 1 (
 popd
 copy /Y third_party\raylib\src\libraylib.a build\libraylib.a >nul
 
-echo === Building gel_reversi ===
+echo === Building jelly_reversi ===
+if not exist build\app_icon.ico (
+  gcc -O2 -std=c99 -DICON_GEN_MAIN -DPLATFORM_DESKTOP -Ithird_party/raylib/src -Isrc -c src/window_icon.c -o build/window_icon_gen.o
+  if errorlevel 1 exit /b 1
+  gcc -o build\gen_icon.exe build\window_icon_gen.o -Lbuild -lraylib -lopengl32 -lgdi32 -lwinmm
+  if errorlevel 1 exit /b 1
+  build\gen_icon.exe build\app_icon.ico
+  if errorlevel 1 exit /b 1
+)
+windres src\app_icon.rc -o build\app_icon.o
+if errorlevel 1 exit /b 1
 gcc -O2 -std=c99 -Wall -Wextra -DPLATFORM_DESKTOP -Ithird_party/raylib/src -Isrc -c src/main.c -o build/main.o
 if errorlevel 1 exit /b 1
 gcc -O2 -std=c99 -Wall -Wextra -DPLATFORM_DESKTOP -Ithird_party/raylib/src -Isrc -c src/game.c -o build/game.o
 if errorlevel 1 exit /b 1
-gcc -o build/gel_reversi.exe build/main.o build/game.o -Lbuild -lraylib -lopengl32 -lgdi32 -lwinmm
+gcc -O2 -std=c99 -Wall -Wextra -DPLATFORM_DESKTOP -Ithird_party/raylib/src -Isrc -c src/window_icon.c -o build/window_icon.o
+if errorlevel 1 exit /b 1
+gcc -o build/jelly_reversi.exe build/main.o build/game.o build/window_icon.o build/app_icon.o -Lbuild -lraylib -lopengl32 -lgdi32 -lwinmm
 if errorlevel 1 exit /b 1
 
-for %%A in (build\gel_reversi.exe) do (
+for %%A in (build\jelly_reversi.exe) do (
   echo ==== EXE SIZE ====
   echo %%~zA bytes
   echo Path: %%~fA

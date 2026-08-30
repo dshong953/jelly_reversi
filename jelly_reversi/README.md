@@ -1,6 +1,6 @@
-# Gel Reversi (젤리버시)
+# Jelly Reversi (젤리버시)
 
-Othello + merge turn-based slime RPG for the [1.44MB contest](https://2pgarcade.com/contest-144mb.html).
+Othello + merge turn-based jelly RPG for the [1.44MB contest](https://2pgarcade.com/contest-144mb.html).
 
 ## Build (Windows / MinGW)
 
@@ -19,13 +19,13 @@ build.bat
 
 Or `mingw32-make` if Make is configured.
 
-Output: `build/gel_reversi.exe` — see `SIZE.txt` for last measured size.
+Output: `build/jelly_reversi.exe` — see `SIZE.txt` for last measured size.
 
 ## Controls
 
 - Title / Result: click or Enter/Space
 - Game: click legal board cell to place
-- Click enemy slime to set focus target
+- Click enemy jelly to set focus target
 - AI plays automatically after your move
 
 ## Scope (week 1 prototype)

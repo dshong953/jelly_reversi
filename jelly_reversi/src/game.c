@@ -32,9 +32,9 @@ static const int LAYOUT_SOFT_CAP = 4; /* beyond this, allow tighter / overlap */
 #endif
 
 enum {
-    SLIME_COLOR_NORMAL = 0,
-    SLIME_COLOR_POISON = 1,
-    SLIME_COLOR_GOLD = 2
+    JELLY_COLOR_NORMAL = 0,
+    JELLY_COLOR_POISON = 1,
+    JELLY_COLOR_GOLD = 2
 };
 
 static void BeginSummonFly(Game *g);
@@ -54,8 +54,16 @@ static void ReseedGameRng(void);
 static void ShuffleInts(int *arr, int n);
 static void CalcLv6MergeGain(int hp, int max_hp, int incoming_lv, int *hp_gain, int *shield_gain);
 static void DrawItemPictogram(ItemId type, int cx, int cy, float s, float alpha);
+static void DrawMuteIcon(int cx, int cy, int muted);
+static void DrawFocusReticle(int cx, int cy, int hw, int hh);
+static void DrawBoardFrame(int ox, int oy);
+static int BuildSideLayout(const Game *g, int side_idx, int *out_lane);
+static int EnemyLaneAtPoint(const Game *g, int mx, int my);
+static void TryFocusTargetInput(Game *g, Vector2 m);
+static void HandleToolbarInput(Game *g, Vector2 m);
+static void DrawHelpOverlay(void);
 
-static int SlimeShowsPoisonTint(const Game *g, int side_idx, int lane, uint8_t items)
+static int JellyShowsPoisonTint(const Game *g, int side_idx, int lane, uint8_t items)
 {
     int i;
 
@@ -74,13 +82,13 @@ static int SlimeShowsPoisonTint(const Game *g, int side_idx, int lane, uint8_t i
     return 1;
 }
 
-static int SlimeBodyColorMode(const Game *g, int side_idx, int lane, int invuln, uint8_t items)
+static int JellyBodyColorMode(const Game *g, int side_idx, int lane, int invuln, uint8_t items)
 {
     if (invuln)
-        return SLIME_COLOR_GOLD;
-    if (SlimeShowsPoisonTint(g, side_idx, lane, items))
-        return SLIME_COLOR_POISON;
-    return SLIME_COLOR_NORMAL;
+        return JELLY_COLOR_GOLD;
+    if (JellyShowsPoisonTint(g, side_idx, lane, items))
+        return JELLY_COLOR_POISON;
+    return JELLY_COLOR_NORMAL;
 }
 
 /* Level 1..6 (index 0 unused) */
@@ -112,6 +120,11 @@ static const Color COL_POISON_BODY = { 178, 88, 218, 255 };
 static const Color COL_POISON_HI = { 210, 145, 238, 255 };
 static const Color COL_POISON_SH = { 140, 68, 188, 255 };
 static const Color COL_HEAL_TX   = { 80, 220, 120, 255 };
+static const Color COL_TITLE_DIFF_ON  = { 30, 54, 40, 255 };
+static const Color COL_TITLE_DIFF_OFF = { 20, 36, 28, 255 };
+static const Color COL_TITLE_DIFF_EDGE = { 62, 108, 72, 255 };
+static const Color COL_TITLE_START    = { 196, 142, 32, 255 };
+static const Color COL_TITLE_START_EDGE = { 255, 220, 70, 255 };
 
 static void DrawShieldBubbleBehind(int cx, int cy, float alpha, int ox, int oy)
 {
@@ -125,7 +138,7 @@ static void DrawShieldBubbleBehind(int cx, int cy, float alpha, int ox, int oy)
     DrawEllipseLines(cx + ox, cy + oy - 4, 18, 14, Fade(ring_o, 0.55f * alpha));
 }
 
-static void DrawSlimeItemIconsOverlay(int cx, int cy, int level, float alpha, int ox, int oy,
+static void DrawJellyItemIconsOverlay(int cx, int cy, int level, float alpha, int ox, int oy,
                                       uint8_t items)
 {
     if (alpha <= 0.2f)
@@ -334,6 +347,7 @@ static void ClearLanes(Game *g)
     g->combat_tgt_hp_before = 0;
     g->combat_splash_n = 0;
     g->combat_blocked = 0;
+    g->focus_lane = -1;
 }
 
 static unsigned ItemTypeToMask(ItemId type)
@@ -452,7 +466,7 @@ static int LaneLvupViable(const Game *g, Cell side, int lane)
     return max_flip < UNIT_LV_MAX;
 }
 
-static ItemId RollItemTypeForLane(const Game *g, Cell side, int lane)
+static ItemId RollItemTypeForLane(const Game *g, Cell side, int lane, unsigned exclude_mask)
 {
     ItemId ids[ITEM_COUNT];
     int weights[ITEM_COUNT];
@@ -463,6 +477,8 @@ static ItemId RollItemTypeForLane(const Game *g, Cell side, int lane)
     const Unit *u = &g->lanes[si][lane];
 
 #define ADD_ITEM(id) do { \
+        unsigned bit = ItemTypeToMask(id); \
+        if (bit && (exclude_mask & bit)) break; \
         ids[n] = (id); \
         weights[n] = ItemSpawnWeight(id); \
         total += weights[n]; \
@@ -551,6 +567,7 @@ static void RefreshItemMarks(Game *g)
     int lane_order[LANE_N];
     int n_ok = 0;
     int lane, li, i, j;
+    unsigned used_types = 0;
 
     g->item_mark_n = 0;
     memset(g->item_marks, 0, sizeof(g->item_marks));
@@ -565,6 +582,7 @@ static void RefreshItemMarks(Game *g)
         int cn;
         MarkCand pick;
         ItemId type;
+        unsigned lane_exclude;
 
         lane = lane_order[li];
 
@@ -575,11 +593,19 @@ static void RefreshItemMarks(Game *g)
         if (cn <= 0) continue;
         pick = cands[GetRandomValue(0, cn - 1)];
         if (GetRandomValue(1, 100) > ITEM_MARK_CHANCE) continue;
-        type = RollItemTypeForLane(g, side, lane);
+        /* No duplicate item types among marks this refresh (one line / board). */
+        lane_exclude = used_types;
+        {
+            const Unit *u = &g->lanes[SideIndex(side)][lane];
+            if (u->alive)
+                lane_exclude |= (unsigned)(u->items & ITEM_MASK_ATTACH);
+        }
+        type = RollItemTypeForLane(g, side, lane, lane_exclude);
         if (type == ITEM_NONE) continue;
         chosen[n_ok] = pick;
         types[n_ok] = type;
         lanes_ok[n_ok] = lane;
+        used_types |= ItemTypeToMask(type);
         n_ok++;
     }
 
@@ -633,19 +659,29 @@ static void RefreshItemMarks(Game *g)
 }
 
 /* flip_dir: direction that flipped this stone (-1 = placement cell / unknown).
- * Items always attach to the summon lane that actually flipped the mark. */
+ * Items always attach to the summon lane that actually flipped the mark.
+ * Same item type never stacks twice on one lane from one pickup. */
 static void CollectItemPickup(Game *g, int r, int c, int flip_dir)
 {
     int i;
     for (i = 0; i < g->item_mark_n; i++) {
         ItemMark *m = &g->item_marks[i];
         int dest;
+        unsigned bit;
         if (!m->active) continue;
         if (m->r != r || m->c != c) continue;
         dest = flip_dir;
         if (dest < 0 || dest >= LANE_N) dest = m->lane;
-        if (dest >= 0 && dest < LANE_N)
-            g->pending_item[dest] |= (uint8_t)ItemTypeToMask(m->type);
+        bit = ItemTypeToMask(m->type);
+        if (dest >= 0 && dest < LANE_N && bit != 0) {
+            int si = SideIndex(g->mover_side);
+            const Unit *u = &g->lanes[si][dest];
+            unsigned already = g->pending_item[dest];
+            if (u->alive)
+                already |= (unsigned)(u->items & ITEM_MASK_ATTACH);
+            if (!(already & bit))
+                g->pending_item[dest] |= (uint8_t)bit;
+        }
         m->active = 0;
     }
 }
@@ -660,11 +696,17 @@ static void PreviewHoverPickup(const Game *g, int r, int c, Cell side, uint8_t o
     for (i = 0; i < g->item_mark_n; i++) {
         const ItemMark *m = &g->item_marks[i];
         int dest;
+        unsigned bit, already;
         if (!m->active) continue;
         if (m->r != r || m->c != c) continue;
         dest = m->lane;
-        if (dest >= 0 && dest < LANE_N)
-            out_item[dest] |= (uint8_t)ItemTypeToMask(m->type);
+        bit = ItemTypeToMask(m->type);
+        if (dest < 0 || dest >= LANE_N || bit == 0) continue;
+        already = out_item[dest];
+        if (g->lanes[si][dest].alive)
+            already |= (unsigned)(g->lanes[si][dest].items & ITEM_MASK_ATTACH);
+        if (!(already & bit))
+            out_item[dest] |= (uint8_t)bit;
     }
 
     for (d = 0; d < LANE_N; d++) {
@@ -675,9 +717,16 @@ static void PreviewHoverPickup(const Game *g, int r, int c, Cell side, uint8_t o
         for (k = 0; k < flips; k++) {
             for (i = 0; i < g->item_mark_n; i++) {
                 const ItemMark *m = &g->item_marks[i];
+                unsigned bit, already;
                 if (!m->active) continue;
                 if (m->r != nr || m->c != nc) continue;
-                out_item[d] |= (uint8_t)ItemTypeToMask(m->type);
+                bit = ItemTypeToMask(m->type);
+                if (bit == 0) continue;
+                already = out_item[d];
+                if (g->lanes[si][d].alive)
+                    already |= (unsigned)(g->lanes[si][d].items & ITEM_MASK_ATTACH);
+                if (!(already & bit))
+                    out_item[d] |= (uint8_t)bit;
             }
             nr += DR[d];
             nc += DC[d];
@@ -1050,6 +1099,12 @@ static Unit *PickTarget(Game *g, Cell attacker_side, const Unit *atk)
     int high_hp_prio = atk && atk->alive &&
         ((atk->items & ITEM_MASK_POISON) || (atk->items & ITEM_MASK_STUN));
 
+    if (attacker_side == CELL_PLAYER && g->focus_lane >= 0 && g->focus_lane < LANE_N) {
+        Unit *f = &g->lanes[si][g->focus_lane];
+        if (f->alive && f->hp > 0)
+            return f;
+    }
+
     for (lane = 0; lane < LANE_N; lane++) {
         Unit *u = &g->lanes[si][lane];
         if (!u->alive || u->hp <= 0) continue;
@@ -1370,7 +1425,7 @@ static void RunVirtualResidualCombat(Game *g)
 
 static void UpdateCombatAnim(Game *g)
 {
-    float dt = GetFrameTime();
+    float dt = GetFrameTime() * Game_CombatSpeedMul(g);
     if (g->combat_phase == COMBAT_IDLE) return;
 
     if (g->combat_fast_resolve) {
@@ -1568,7 +1623,7 @@ static void UpdateFlipAnim(Game *g)
         return;
     }
 
-    g->hold_timer -= dt;
+    g->hold_timer -= GetFrameTime() * Game_CombatSpeedMul(g);
     if (g->hold_timer <= 0) ResolveAfterAnim(g);
 }
 
@@ -1981,7 +2036,24 @@ void Game_Init(Game *g)
     g->scene = SCENE_TITLE;
     g->player_is_teal = 1;
     g->difficulty = DIFF_EASY;
+    g->focus_lane = -1;
+    g->combat_speed = SPEED_1X;
     ResetBoard(g);
+}
+
+int Game_IsMuted(const Game *g)
+{
+    return g && g->muted;
+}
+
+float Game_CombatSpeedMul(const Game *g)
+{
+    if (!g) return 1.0f;
+    switch (g->combat_speed) {
+    case SPEED_2X: return 2.0f;
+    case SPEED_4X: return 4.0f;
+    default:       return 1.0f;
+    }
 }
 
 static int BoardOriginX(void)
@@ -2372,7 +2444,7 @@ static void DrawUnitHudAt(int cx, int cy, int hp, int max_hp, int level, int is_
     }
 }
 
-/* Board / UI item pictograms (not drawn on top of slimes). */
+/* Board / UI item pictograms (not drawn on top of jellies). */
 static void FillTri2(Vector2 a, Vector2 b, Vector2 c, Color col)
 {
     DrawTriangle(a, b, c, col);
@@ -2439,7 +2511,7 @@ static void DrawItemPictogram(ItemId type, int cx, int cy, float s, float alpha)
                  (int)(10 * s), a);
         break;
     }
-    case ITEM_SHIELD: { /* round soap bubble (matches slime shield language) */
+    case ITEM_SHIELD: { /* round soap bubble (matches jelly shield language) */
         Color fill = Fade((Color){ 170, 225, 255, 255 }, 0.40f * alpha);
         Color ring_o = Fade((Color){ 100, 195, 255, 255 }, alpha);
         Color ring_i = Fade((Color){ 230, 250, 255, 255 }, alpha);
@@ -2495,7 +2567,7 @@ static void DrawItemPictogram(ItemId type, int cx, int cy, float s, float alpha)
     }
 }
 
-/* Dirt path in battle RT: y=130 h=95 → keep slime centers on the road. */
+/* Dirt path in battle RT: y=130 h=95 → keep jelly centers on the road. */
 static const int DIRT_PATH_Y = 130;
 static const int DIRT_PATH_H = 95;
 static const int TEAM_GAP_FROM_CENTER = 58; /* clear space between teams */
@@ -2879,43 +2951,43 @@ static void DrawSummonFlies(const Game *g)
     }
 }
 
-#include "slime_sprites.inc"
+#include "jelly_sprites.inc"
 
-static void SlimeDrawExtents(int level, float scale_mul, int *half_w, int *half_h)
+static void JellyDrawExtents(int level, float scale_mul, int *half_w, int *half_h)
 {
     int lv = level < 1 ? 1 : (level > 6 ? 6 : level);
     float s = scale_mul;
     int dw, dh;
 
     if (s < 0.35f) s = 0.35f;
-    dw = (int)(SLIME_PX_W[lv] * s + 0.5f);
-    dh = (int)(SLIME_PX_H[lv] * s + 0.5f);
+    dw = (int)(JELLY_PX_W[lv] * s + 0.5f);
+    dh = (int)(JELLY_PX_H[lv] * s + 0.5f);
     if (half_w) *half_w = dw / 2;
     if (half_h) *half_h = dh / 2;
 }
 
 enum {
-    SLIME_PX_EMPTY = 0,
-    SLIME_PX_OUT = 1,
-    SLIME_PX_BODY = 2,
-    SLIME_PX_SHADE = 3,
-    SLIME_PX_HI = 4,
-    SLIME_PX_EYE = 5,
-    SLIME_PX_GOLD = 6,
-    SLIME_PX_GDK = 7,
-    SLIME_PX_WHITE = 8
+    JELLY_PX_EMPTY = 0,
+    JELLY_PX_OUT = 1,
+    JELLY_PX_BODY = 2,
+    JELLY_PX_SHADE = 3,
+    JELLY_PX_HI = 4,
+    JELLY_PX_EYE = 5,
+    JELLY_PX_GOLD = 6,
+    JELLY_PX_GDK = 7,
+    JELLY_PX_WHITE = 8
 };
 
-/* Pixel-art slime from embedded maps (matches slime_evolution_native).
+/* Pixel-art jelly from embedded maps (matches jelly_evolution_native).
  * flip_x: enemy side faces inward (toward center).
  * color_mode: NORMAL / POISON (pre-attack tint) / GOLD (invuln). */
-static void DrawSlimeScaled(int cx, int cy, int level, int is_teal, float alpha, float scale_mul,
+static void DrawJellyScaled(int cx, int cy, int level, int is_teal, float alpha, float scale_mul,
                             int flip_x, int color_mode)
 {
     int lv = level < 1 ? 1 : (level > 6 ? 6 : level);
-    int sw = SLIME_PX_W[lv];
-    int sh = SLIME_PX_H[lv];
-    const unsigned char *map = SLIME_PX_MAP[lv];
+    int sw = JELLY_PX_W[lv];
+    int sh = JELLY_PX_H[lv];
+    const unsigned char *map = JELLY_PX_MAP[lv];
     float s = scale_mul;
     int dw, dh, ox, oy;
     int x, y;
@@ -2929,12 +3001,12 @@ static void DrawSlimeScaled(int cx, int cy, int level, int is_teal, float alpha,
     const int DX[4] = { -1, 1, 0, 0 };
     const int DY[4] = { 0, 0, -1, 1 };
 
-    if (color_mode == SLIME_COLOR_GOLD) {
+    if (color_mode == JELLY_COLOR_GOLD) {
         body = COL_GOLD_BODY;
         hi = COL_GOLD_HI;
         shc = COL_GOLD_SH;
         outline = (Color){ 70, 48, 12, 255 };
-    } else if (color_mode == SLIME_COLOR_POISON) {
+    } else if (color_mode == JELLY_COLOR_POISON) {
         body = COL_POISON_BODY;
         hi = COL_POISON_HI;
         shc = COL_POISON_SH;
@@ -2950,15 +3022,15 @@ static void DrawSlimeScaled(int cx, int cy, int level, int is_teal, float alpha,
     /* Foot-align: all levels share the same baseline under cy. */
     oy = cy - dh + 10;
 
-    pal[SLIME_PX_EMPTY] = BLANK;
-    pal[SLIME_PX_OUT] = outline;
-    pal[SLIME_PX_BODY] = body;
-    pal[SLIME_PX_SHADE] = shc;
-    pal[SLIME_PX_HI] = hi;
-    pal[SLIME_PX_EYE] = (Color){ 20, 20, 24, 255 };
-    pal[SLIME_PX_GOLD] = gold;
-    pal[SLIME_PX_GDK] = gold_dk;
-    pal[SLIME_PX_WHITE] = WHITE;
+    pal[JELLY_PX_EMPTY] = BLANK;
+    pal[JELLY_PX_OUT] = outline;
+    pal[JELLY_PX_BODY] = body;
+    pal[JELLY_PX_SHADE] = shc;
+    pal[JELLY_PX_HI] = hi;
+    pal[JELLY_PX_EYE] = (Color){ 20, 20, 24, 255 };
+    pal[JELLY_PX_GOLD] = gold;
+    pal[JELLY_PX_GDK] = gold_dk;
+    pal[JELLY_PX_WHITE] = WHITE;
 
     DrawEllipse(cx, oy + dh - 1, dw / 2 + 2, 3 + lv / 3, Fade(BLACK, 0.30f * alpha));
 
@@ -2968,7 +3040,7 @@ static void DrawSlimeScaled(int cx, int cy, int level, int is_teal, float alpha,
             int sx = flip_x ? (sw - 1 - x) : x;
             unsigned char c = map[y * sw + sx];
             int d;
-            if (c == SLIME_PX_EMPTY || c == SLIME_PX_OUT) continue;
+            if (c == JELLY_PX_EMPTY || c == JELLY_PX_OUT) continue;
             for (d = 0; d < 4; d++) {
                 int nx = x + DX[d];
                 int ny = y + DY[d];
@@ -2979,7 +3051,7 @@ static void DrawSlimeScaled(int cx, int cy, int level, int is_teal, float alpha,
                 } else {
                     int nsx = flip_x ? (sw - 1 - nx) : nx;
                     unsigned char nc = map[ny * sw + nsx];
-                    if (nc == SLIME_PX_EMPTY || nc == SLIME_PX_OUT) need = 1;
+                    if (nc == JELLY_PX_EMPTY || nc == JELLY_PX_OUT) need = 1;
                 }
                 if (!need) continue;
                 px = ox + (int)(nx * s);
@@ -3000,7 +3072,7 @@ static void DrawSlimeScaled(int cx, int cy, int level, int is_teal, float alpha,
             int px, py, pw, ph;
             Color col;
             /* Skip baked outline pixels — thin ring already drawn above. */
-            if (c == SLIME_PX_EMPTY || c == SLIME_PX_OUT) continue;
+            if (c == JELLY_PX_EMPTY || c == JELLY_PX_OUT) continue;
             px = ox + (int)(x * s);
             py = oy + (int)(y * s);
             pw = ox + (int)((x + 1) * s) - px;
@@ -3012,6 +3084,33 @@ static void DrawSlimeScaled(int cx, int cy, int level, int is_teal, float alpha,
             DrawRectangle(px, py, pw, ph, col);
         }
     }
+}
+
+static void DrawFocusReticle(int cx, int cy, int hw, int hh)
+{
+    Color fc = { 255, 70, 70, 255 };
+    Color fc2 = Fade((Color){ 255, 160, 60, 255 }, 0.85f);
+    int bx = cx - hw - 8;
+    int by = cy - hh - 10;
+    int bw = hw * 2 + 16;
+    int bh = hh * 2 + 16;
+    int arm = 10;
+    int gap = 5;
+    int t = 2;
+
+    DrawRectangle(bx, by, arm, t, fc);
+    DrawRectangle(bx, by, t, arm, fc);
+    DrawRectangle(bx + bw - arm, by, arm, t, fc);
+    DrawRectangle(bx + bw - t, by, t, arm, fc);
+    DrawRectangle(bx, by + bh - t, arm, t, fc);
+    DrawRectangle(bx, by + bh - arm, t, arm, fc);
+    DrawRectangle(bx + bw - arm, by + bh - t, arm, t, fc);
+    DrawRectangle(bx + bw - t, by + bh - arm, t, arm, fc);
+    DrawRectangle(cx - gap - 8, cy - 1, 8, 2, fc2);
+    DrawRectangle(cx + gap, cy - 1, 8, 2, fc2);
+    DrawRectangle(cx - 1, cy - gap - 8, 2, 8, fc2);
+    DrawRectangle(cx - 1, cy + gap, 2, 8, fc2);
+    DrawRectangle(cx - 2, cy - 2, 4, 4, fc);
 }
 
 static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int ghost_lv[LANE_N],
@@ -3076,7 +3175,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
             }
             if (mask & ITEM_MASK_SHIELD)
                 disp_shield = SHIELD_AMOUNT;
-            color_mode = SlimeBodyColorMode(g, side_idx, lane, (mask & ITEM_MASK_INVULN) != 0,
+            color_mode = JellyBodyColorMode(g, side_idx, lane, (mask & ITEM_MASK_INVULN) != 0,
                                             (uint8_t)(mask & ITEM_MASK_ATTACH));
             if (mask & ITEM_MASK_LVUP) {
                 float pulse = 0.5f + 0.5f * sinf((float)GetTime() * 10.0f);
@@ -3085,9 +3184,9 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
 
             if (disp_shield > 0)
                 DrawShieldBubbleBehind(cx, cy, ghost_alpha, 0, 0);
-            DrawSlimeScaled(cx, cy, disp_lv, is_teal, ghost_alpha, scale_mul, side_idx != 0,
+            DrawJellyScaled(cx, cy, disp_lv, is_teal, ghost_alpha, scale_mul, side_idx != 0,
                             color_mode);
-            DrawSlimeItemIconsOverlay(cx, cy, disp_lv, ghost_alpha, 0, 0,
+            DrawJellyItemIconsOverlay(cx, cy, disp_lv, ghost_alpha, 0, 0,
                                       (uint8_t)(mask & (uint8_t)~ITEM_MASK_HEAL));
             DrawUnitHudAt(cx, cy, UNIT_HP[disp_lv], UNIT_HP[disp_lv], disp_lv, is_teal,
                           0.45f, disp_shield, 0);
@@ -3102,7 +3201,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
             int is_atk = (g->combat_atk_side == side_idx && g->combat_atk_lane == lane);
             int is_tgt = (g->combat_tgt_side == side_idx && g->combat_tgt_lane == lane);
             int is_splash = 0;
-            int color_mode = SLIME_COLOR_NORMAL;
+            int color_mode = JELLY_COLOR_NORMAL;
             int is_stun_skip = (g->combat_phase == COMBAT_STUN_SKIP && is_atk);
             uint8_t disp_items = u->items;
             int disp_invuln = u->invuln;
@@ -3129,7 +3228,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                 }
             }
 
-            color_mode = SlimeBodyColorMode(g, side_idx, lane, disp_invuln, disp_items);
+            color_mode = JellyBodyColorMode(g, side_idx, lane, disp_invuln, disp_items);
 
             if (disp_lvup) {
                 float pulse = g->lvup_fx_t[side_idx][lane] > 0
@@ -3149,7 +3248,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                                                                      : COMBAT_HIT_DUR);
                 int fx_hw, fx_hh;
                 if (t > 1.0f) t = 1.0f;
-                SlimeDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
+                JellyDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
                 ox = (int)(-toward * (4.0f + fx_hw * 0.22f) * sinf(t * 3.14159265f * 3.0f));
                 oy = (int)(-(2.0f + fx_hh * 0.12f) * sinf(t * 3.14159265f * 2.0f));
             }
@@ -3169,14 +3268,20 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
 
             if (disp_shield > 0)
                 DrawShieldBubbleBehind(cx, cy, alpha, ox, oy);
-            DrawSlimeScaled(cx + ox, cy + oy, u->level, is_teal, alpha, scale_mul, side_idx != 0,
+            DrawJellyScaled(cx + ox, cy + oy, u->level, is_teal, alpha, scale_mul, side_idx != 0,
                             color_mode);
+
+            if (side_idx == 1 && lane == g->focus_lane) {
+                int ring_hw, ring_hh;
+                JellyDrawExtents(u->level, scale_mul, &ring_hw, &ring_hh);
+                DrawFocusReticle(cx + ox, cy + oy, ring_hw, ring_hh);
+            }
 
             overlay_items = disp_items;
             if (ghost_item && ghost_item[lane] && ghost_lv && ghost_lv[lane] > 0)
                 overlay_items = (uint8_t)(overlay_items | (ghost_item[lane] & ITEM_MASK_HEAL));
 
-            DrawSlimeItemIconsOverlay(cx, cy, u->level, alpha, ox, oy, overlay_items);
+            DrawJellyItemIconsOverlay(cx, cy, u->level, alpha, ox, oy, overlay_items);
 
             /* AOE attack: mark all other enemies during lunge */
             if (g->combat_phase == COMBAT_ATTACK && g->combat_atk_side >= 0) {
@@ -3217,7 +3322,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                 float flash = 1.0f - (g->combat_anim_t / COMBAT_HIT_DUR);
                 int fx_hw, fx_hh, hit_rx, hit_ry;
                 if (flash < 0) flash = 0;
-                SlimeDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
+                JellyDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
                 hit_rx = fx_hw + 4;
                 hit_ry = fx_hh + 3;
                 if (is_splash) {
@@ -3241,7 +3346,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                 int fx_hw, fx_hh;
                 int k;
                 if (t > 1.0f) t = 1.0f;
-                SlimeDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
+                JellyDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
                 for (k = 0; k < 6; k++) {
                     float ang = (float)k * 1.047f + t * 2.0f;
                     int px = cx + ox + (int)(cosf(ang) * (fx_hw * 0.45f + t * fx_hw * 1.15f));
@@ -3261,7 +3366,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                 int fx_hw, fx_hh;
                 int dmg_font = 10 + u->level;
                 if (dmg_font > 18) dmg_font = 18;
-                SlimeDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
+                JellyDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
                 if (g->combat_blocked)
                     sprintf(dmg, "0");
                 else
@@ -3277,7 +3382,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                 int si2;
                 int splash_font = 12 + u->level;
                 if (splash_font > 20) splash_font = 20;
-                SlimeDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
+                JellyDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
                 for (si2 = 0; si2 < g->combat_splash_n; si2++) {
                     if (g->combat_splash_lane[si2] == lane) {
                         sd = g->combat_splash_dmg[si2];
@@ -3374,13 +3479,348 @@ static void DrawBattle(Game *g)
     }
 }
 
+static int ToolbarBtnY(void)
+{
+    return UI_TOPBAR_H + UI_BATTLE_H + 6;
+}
+
+typedef enum {
+    TB_PASS_SKIP = 0,
+    TB_SPEED,
+    TB_MUTE,
+    TB_HELP
+} ToolbarBtn;
+
+static Rectangle ToolbarBtnRect(ToolbarBtn btn)
+{
+    int y = ToolbarBtnY();
+    switch (btn) {
+    case TB_PASS_SKIP: return (Rectangle){ 12.0f, (float)y, 64.0f, 32.0f };
+    case TB_SPEED:     return (Rectangle){ (float)(SCREEN_W / 2 - 70), (float)y, 40.0f, 32.0f };
+    case TB_MUTE:      return (Rectangle){ (float)(SCREEN_W / 2 - 20), (float)y, 40.0f, 32.0f };
+    case TB_HELP:      return (Rectangle){ (float)(SCREEN_W / 2 + 30), (float)y, 40.0f, 32.0f };
+    default:           return (Rectangle){ 0, 0, 0, 0 };
+    }
+}
+
+static int ToolbarBtnHit(ToolbarBtn btn, int mx, int my)
+{
+    return CheckCollisionPointRec((Vector2){ (float)mx, (float)my }, ToolbarBtnRect(btn));
+}
+
 static int ToolbarSkipHit(int mx, int my)
 {
-    int skip_x = 12;
-    int skip_y = UI_TOPBAR_H + UI_BATTLE_H + 6;
-    int skip_w = 64;
-    int skip_h = 32;
-    return mx >= skip_x && mx < skip_x + skip_w && my >= skip_y && my < skip_y + skip_h;
+    return ToolbarBtnHit(TB_PASS_SKIP, mx, my);
+}
+
+static const char *SpeedLabel(CombatSpeed speed)
+{
+    switch (speed) {
+    case SPEED_2X: return "x2";
+    case SPEED_4X: return "x4";
+    default:       return "x1";
+    }
+}
+
+enum {
+    MUTE_PX_EMPTY = 0,
+    MUTE_PX_OUT = 1,
+    MUTE_PX_GOLD = 2,
+    MUTE_PX_X = 3
+};
+
+#define MUTE_ICON_W 14
+#define MUTE_ICON_H 9
+
+/* 3x5 speaker body + right cone; right side is X (muted) or waves (unmuted). */
+static const unsigned char MUTE_ICON_MAP[MUTE_ICON_H * MUTE_ICON_W] = {
+    0,0,0,0,0,1,1,0, 0,0, 0,0,0,0,
+    0,0,0,0,1,2,1,0, 0,0, 0,0,0,0,
+    1,1,1,1,2,2,1,0, 3,0, 0,0,3,0,
+    1,2,2,2,2,2,1,0, 0,3, 0,3,0,0,
+    1,2,2,2,2,2,1,0, 0,0, 3,0,0,0,
+    1,2,2,2,2,2,1,0, 0,3, 0,3,0,0,
+    1,1,1,1,2,2,1,0, 3,0, 0,0,3,0,
+    0,0,0,0,1,2,1,0, 0,0, 0,0,0,0,
+    0,0,0,0,0,1,1,0, 0,0, 0,0,0,0,
+};
+
+/* Sound-on: two simple ) wave lines (1px left of previous). */
+static const signed char MUTE_WAVE_PX[][2] = {
+    {8, 2}, {8, 6},
+    {9, 3}, {9, 4}, {9, 5},
+    {11, 1}, {11, 7},
+    {12, 2}, {12, 3}, {12, 4}, {12, 5}, {12, 6},
+};
+
+/* muted=1: speaker+X, muted=0: speaker+waves */
+static void DrawMuteIcon(int cx, int cy, int muted)
+{
+    const int psz = 2;
+    Color outline = { 20, 20, 22, 255 };
+    Color gold = { 250, 220, 60, 255 };
+    int ox = cx - (MUTE_ICON_W * psz) / 2;
+    int oy = cy - (MUTE_ICON_H * psz) / 2;
+    int x, y, idx, i;
+    Color col;
+
+    for (y = 0; y < MUTE_ICON_H; y++) {
+        for (x = 0; x < MUTE_ICON_W; x++) {
+            idx = y * MUTE_ICON_W + x;
+            switch (MUTE_ICON_MAP[idx]) {
+            case MUTE_PX_OUT:  col = outline; break;
+            case MUTE_PX_GOLD: col = gold; break;
+            case MUTE_PX_X:    if (!muted) continue; col = gold; break;
+            default: continue;
+            }
+            DrawRectangle(ox + x * psz, oy + y * psz, psz, psz, col);
+        }
+    }
+    if (!muted) {
+        for (i = 0; i < (int)(sizeof(MUTE_WAVE_PX) / sizeof(MUTE_WAVE_PX[0])); i++) {
+            DrawRectangle(ox + MUTE_WAVE_PX[i][0] * psz,
+                          oy + MUTE_WAVE_PX[i][1] * psz,
+                          psz, psz, gold);
+        }
+    }
+}
+
+static int BuildSideLayout(const Game *g, int side_idx, int *out_lane)
+{
+    int ent_lane[LANE_N];
+    int ent_lv[LANE_N];
+    int ent_seq[LANE_N];
+    int slot[LANE_N];
+    int n = 0;
+    int i, lane;
+
+    for (lane = 0; lane < LANE_N; lane++) {
+        if (!g->lanes[side_idx][lane].alive) continue;
+        ent_lane[n] = lane;
+        ent_lv[n] = g->lanes[side_idx][lane].level;
+        ent_seq[n] = g->lanes[side_idx][lane].spawn_seq;
+        n++;
+    }
+    if (n <= 0) return 0;
+    LayoutByLevelCenterOut(ent_lv, ent_seq, n, slot);
+    for (i = 0; i < n; i++)
+        out_lane[i] = ent_lane[slot[i]];
+    return n;
+}
+
+static int EnemyLaneAtPoint(const Game *g, int mx, int my)
+{
+    int lanes[LANE_N];
+    int n, i;
+
+    if (mx < 0 || my < UI_TOPBAR_H || my >= UI_TOPBAR_H + UI_BATTLE_H)
+        return -1;
+    n = BuildSideLayout(g, 1, lanes);
+    for (i = 0; i < n; i++) {
+        int lane = lanes[i];
+        int cx, cy, hw, hh;
+        const Unit *u = &g->lanes[1][lane];
+        UnitDisplayPos(1, i, n, &cx, &cy);
+        JellyDrawExtents(u->level, 1.0f, &hw, &hh);
+        if (mx >= cx - hw - 4 && mx <= cx + hw + 4 &&
+            my >= cy - hh - 8 && my <= cy + hh + 12)
+            return lane;
+    }
+    return -1;
+}
+
+static void TryFocusTargetInput(Game *g, Vector2 m)
+{
+    int lane;
+    if (g->scene != SCENE_GAME || g->help_open) return;
+    if (!IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) return;
+    lane = EnemyLaneAtPoint(g, (int)m.x, (int)m.y);
+    if (lane < 0) return;
+    if (g->focus_lane == lane)
+        g->focus_lane = -1;
+    else
+        g->focus_lane = lane;
+}
+
+static void HandleToolbarInput(Game *g, Vector2 m)
+{
+    int mx = (int)m.x;
+    int my = (int)m.y;
+    int can_pass;
+
+    if (g->scene != SCENE_GAME || !IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) return;
+
+    if (ToolbarBtnHit(TB_HELP, mx, my)) {
+        g->help_open = !g->help_open;
+        return;
+    }
+    if (g->help_open) return;
+
+    if (ToolbarBtnHit(TB_SPEED, mx, my)) {
+        g->combat_speed = (CombatSpeed)((g->combat_speed + 1) % 3);
+        return;
+    }
+    if (ToolbarBtnHit(TB_MUTE, mx, my)) {
+        g->muted = !g->muted;
+        return;
+    }
+    if (g->residual_combat && ToolbarBtnHit(TB_PASS_SKIP, mx, my)) {
+        RunVirtualResidualCombat(g);
+        return;
+    }
+    can_pass = !g->animating && g->combat_phase == COMBAT_IDLE && !g->residual_combat &&
+               g->current == CELL_PLAYER && !g->board_over;
+    if (can_pass && ToolbarBtnHit(TB_PASS_SKIP, mx, my))
+        PlayerSkipTurn(g);
+}
+
+static void DrawHelpOverlay(void)
+{
+    DrawRectangle(0, 0, SCREEN_W, SCREEN_H, Fade(BLACK, 0.65f));
+}
+
+typedef struct {
+    int teal_x, pink_x, stone_y, stone_r;
+    int easy_x, hard_x, diff_y, diff_w, diff_h;
+    int start_x, start_y, start_w, start_h;
+} TitleSetupLayout;
+
+static TitleSetupLayout TitleSetupLayoutGet(void)
+{
+    TitleSetupLayout L;
+    int zone_y = UI_TOPBAR_H + UI_BATTLE_H + UI_TOOLBAR_H;
+    const int setup_drop = 34;
+
+    L.stone_y = zone_y + 36 + setup_drop;
+    L.teal_x = 130;
+    L.pink_x = 350;
+    L.stone_r = 38;
+    L.diff_y = zone_y + 118 + setup_drop;
+    L.diff_w = 120;
+    L.diff_h = 36;
+    L.easy_x = 100;
+    L.hard_x = 260;
+    L.start_x = SCREEN_W / 2 - 70;
+    L.start_y = zone_y + 188 + setup_drop;
+    L.start_w = 140;
+    L.start_h = 40;
+    return L;
+}
+
+static void DrawTitleToolbarHints(void)
+{
+    const char *msg = "Choose your Color and Difficulty";
+    int ty = UI_TOPBAR_H + UI_BATTLE_H + (UI_TOOLBAR_H - 14) / 2;
+
+    DrawText(msg, SCREEN_W / 2 - MeasureText(msg, 14) / 2, ty, 14, Fade(COL_ACCENT, 0.92f));
+}
+
+static void DrawTitleBattleHero(const Game *g)
+{
+    static const struct { int x, lv, teal, flip, phase, freq; } jellies[] = {
+        {  36, 2, 1, 0, 0.0f, 5.4f },
+        {  76, 4, 1, 0, 1.0f, 5.9f },
+        { 116, 6, 1, 0, 2.1f, 6.3f },
+        { 156, 4, 1, 0, 3.2f, 5.6f },
+        { 196, 2, 1, 0, 4.3f, 6.1f },
+        { 284, 2, 0, 1, 0.7f, 5.7f },
+        { 324, 4, 0, 1, 1.8f, 6.0f },
+        { 364, 6, 0, 1, 2.9f, 5.5f },
+        { 404, 4, 0, 1, 4.0f, 6.2f },
+        { 444, 2, 0, 1, 5.1f, 5.8f },
+    };
+    const char *title = "JELLY REVERSI";
+    int title_w = MeasureText(title, 46);
+    int jelly_y = UI_TOPBAR_H + 176;
+    float now = (float)GetTime();
+    int player_teal = g->player_is_teal;
+    int i;
+
+    DrawText(title, SCREEN_W / 2 - title_w / 2, UI_TOPBAR_H + 18, 46, COL_ACCENT);
+    for (i = 0; i < (int)(sizeof(jellies) / sizeof(jellies[0])); i++) {
+        int oy = 0;
+        if (jellies[i].teal == player_teal) {
+            float bob = fabsf(sinf(now * jellies[i].freq + jellies[i].phase));
+            oy = -(int)(bob * 14.0f);
+        }
+        DrawJellyScaled(jellies[i].x, jelly_y + oy, jellies[i].lv, jellies[i].teal, 1.0f, 1.0f,
+                        jellies[i].flip, JELLY_COLOR_NORMAL);
+    }
+}
+
+static void DrawTitleSetupMenu(const Game *g)
+{
+    TitleSetupLayout L = TitleSetupLayoutGet();
+    int easy_on = (g->difficulty == DIFF_EASY);
+    int hard_on = (g->difficulty == DIFF_HARD);
+
+    DrawStone(L.teal_x, L.stone_y, 34, 1);
+    DrawStone(L.pink_x, L.stone_y, 34, 0);
+    if (g->player_is_teal) {
+        DrawCircleLines(L.teal_x, L.stone_y, 44, COL_ACCENT);
+        DrawCircleLines(L.teal_x, L.stone_y, 46, COL_ACCENT);
+        DrawText("YOU", L.teal_x - MeasureText("YOU", 16) / 2, L.stone_y + 52, 16, COL_ACCENT);
+        DrawText("AI", L.pink_x - MeasureText("AI", 16) / 2, L.stone_y + 52, 16, Fade(WHITE, 0.7f));
+    } else {
+        DrawCircleLines(L.pink_x, L.stone_y, 44, COL_ACCENT);
+        DrawCircleLines(L.pink_x, L.stone_y, 46, COL_ACCENT);
+        DrawText("AI", L.teal_x - MeasureText("AI", 16) / 2, L.stone_y + 52, 16, Fade(WHITE, 0.7f));
+        DrawText("YOU", L.pink_x - MeasureText("YOU", 16) / 2, L.stone_y + 52, 16, COL_ACCENT);
+    }
+
+    DrawRectangle(L.easy_x, L.diff_y, L.diff_w, L.diff_h,
+                  easy_on ? COL_TITLE_DIFF_ON : COL_TITLE_DIFF_OFF);
+    DrawRectangleLinesEx((Rectangle){ (float)L.easy_x, (float)L.diff_y, (float)L.diff_w, (float)L.diff_h },
+                         2, easy_on ? COL_TITLE_DIFF_EDGE : Fade(COL_TITLE_DIFF_EDGE, 0.55f));
+    DrawText("EASY", L.easy_x + (L.diff_w - MeasureText("EASY", 18)) / 2, L.diff_y + 9, 18,
+             easy_on ? (Color){ 170, 220, 175, 255 } : Fade(WHITE, 0.75f));
+    DrawRectangle(L.hard_x, L.diff_y, L.diff_w, L.diff_h,
+                  hard_on ? COL_TITLE_DIFF_ON : COL_TITLE_DIFF_OFF);
+    DrawRectangleLinesEx((Rectangle){ (float)L.hard_x, (float)L.diff_y, (float)L.diff_w, (float)L.diff_h },
+                         2, hard_on ? COL_TITLE_DIFF_EDGE : Fade(COL_TITLE_DIFF_EDGE, 0.55f));
+    DrawText("HARD", L.hard_x + (L.diff_w - MeasureText("HARD", 18)) / 2, L.diff_y + 9, 18,
+             hard_on ? (Color){ 170, 220, 175, 255 } : Fade(WHITE, 0.75f));
+
+    DrawRectangle(L.start_x, L.start_y, L.start_w, L.start_h, COL_TITLE_START);
+    DrawRectangleLinesEx((Rectangle){ (float)L.start_x, (float)L.start_y, (float)L.start_w, (float)L.start_h },
+                         2, COL_TITLE_START_EDGE);
+    DrawText("START", L.start_x + (L.start_w - MeasureText("START", 20)) / 2, L.start_y + 10, 20,
+             (Color){ 40, 28, 8, 255 });
+}
+
+static int TitleHandlePointer(Game *g, int mx, int my)
+{
+    TitleSetupLayout L = TitleSetupLayoutGet();
+    int dx, dy;
+
+    if (!IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) return 0;
+    dx = mx - L.teal_x;
+    dy = my - L.stone_y;
+    if (dx * dx + dy * dy <= L.stone_r * L.stone_r) {
+        g->player_is_teal = 1;
+        return 1;
+    }
+    dx = mx - L.pink_x;
+    dy = my - L.stone_y;
+    if (dx * dx + dy * dy <= L.stone_r * L.stone_r) {
+        g->player_is_teal = 0;
+        return 1;
+    }
+    if (mx >= L.easy_x && mx < L.easy_x + L.diff_w && my >= L.diff_y && my < L.diff_y + L.diff_h) {
+        g->difficulty = DIFF_EASY;
+        return 1;
+    }
+    if (mx >= L.hard_x && mx < L.hard_x + L.diff_w && my >= L.diff_y && my < L.diff_y + L.diff_h) {
+        g->difficulty = DIFF_HARD;
+        return 1;
+    }
+    if (mx >= L.start_x && mx < L.start_x + L.start_w &&
+        my >= L.start_y && my < L.start_y + L.start_h) {
+        ResetBoard(g);
+        g->scene = SCENE_GAME;
+        return 1;
+    }
+    return 0;
 }
 
 static void TryResidualSkipInput(Game *g, Vector2 m)
@@ -3431,7 +3871,8 @@ static void DrawToolbarBtn(int x, int y, int w, const char *label, int enabled, 
     }
     DrawRectangle(x, y, w, 32, fill);
     DrawRectangleLinesEx((Rectangle){ (float)x, (float)y, (float)w, 32 }, 2, edge);
-    DrawText(label, x + (w - MeasureText(label, 14)) / 2, y + 9, 14, text);
+    if (label && label[0])
+        DrawText(label, x + (w - MeasureText(label, 14)) / 2, y + 9, 14, text);
 }
 
 static void DrawBoardFrame(int ox, int oy)
@@ -3497,7 +3938,7 @@ static void DrawBoard(Game *g)
         }
     }
 
-    /* Item marks: pictogram only (not letters / not on slimes) */
+    /* Item marks: pictogram only (not letters / not on jellies) */
     {
         int mi;
         for (mi = 0; mi < g->item_mark_n; mi++) {
@@ -3553,34 +3994,39 @@ void Game_Update(Game *g)
     if (g->scene == SCENE_GAME && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         int mx = (int)m.x;
         int my = (int)m.y;
-        int title_w = MeasureText("GEL REVERSI", 16);
+        int title_w = MeasureText("JELLY REVERSI", 16);
         /* Top-left title → return to main */
         if (my >= 0 && my < UI_TOPBAR_H && mx >= 8 && mx < 32 + title_w + 4) {
+            g->help_open = 0;
             g->scene = SCENE_TITLE;
             return;
         }
     }
 
+    if (g->scene == SCENE_GAME) {
+        HandleToolbarInput(g, m);
+        if (g->help_open) {
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                int mx = (int)m.x;
+                int my = (int)m.y;
+                if (!ToolbarBtnHit(TB_HELP, mx, my))
+                    g->help_open = 0;
+            }
+            if (g->combat_phase != COMBAT_IDLE)
+                UpdateCombatAnim(g);
+            else if (g->residual_combat) {
+                g->combat_timer -= GetFrameTime() * Game_CombatSpeedMul(g);
+                if (g->combat_timer <= 0)
+                    StartCombatRound(g, COMBAT_NEXT_RESIDUAL);
+            }
+            return;
+        }
+        TryFocusTargetInput(g, m);
+    }
+
     if (g->scene == SCENE_TITLE) {
         int mx = (int)m.x, my = (int)m.y;
-        /* teal stone hitbox */
-        int teal_x = 150, pink_x = 330, stone_y = 370, stone_r = 36;
-        int easy_x = 100, hard_x = 260, diff_y = 470, diff_w = 120, diff_h = 36;
-        int start_x = SCREEN_W / 2 - 70, start_y = 530, start_w = 140, start_h = 40;
-        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            int dx = mx - teal_x, dy = my - stone_y;
-            if (dx * dx + dy * dy <= stone_r * stone_r) g->player_is_teal = 1;
-            dx = mx - pink_x; dy = my - stone_y;
-            if (dx * dx + dy * dy <= stone_r * stone_r) g->player_is_teal = 0;
-            if (mx >= easy_x && mx < easy_x + diff_w && my >= diff_y && my < diff_y + diff_h)
-                g->difficulty = DIFF_EASY;
-            if (mx >= hard_x && mx < hard_x + diff_w && my >= diff_y && my < diff_y + diff_h)
-                g->difficulty = DIFF_HARD;
-            if (mx >= start_x && mx < start_x + start_w && my >= start_y && my < start_y + start_h) {
-                ResetBoard(g);
-                g->scene = SCENE_GAME;
-            }
-        }
+        TitleHandlePointer(g, mx, my);
         if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
             ResetBoard(g);
             g->scene = SCENE_GAME;
@@ -3597,15 +4043,18 @@ void Game_Update(Game *g)
         ResultBtnRects(&main_btn, &restart_btn);
 
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            if (CheckCollisionPointRec(m, main_btn))
+            if (CheckCollisionPointRec(m, main_btn)) {
+                g->help_open = 0;
                 g->scene = SCENE_TITLE;
-            else if (CheckCollisionPointRec(m, restart_btn)) {
+            } else if (CheckCollisionPointRec(m, restart_btn)) {
                 ResetBoard(g);
                 g->scene = SCENE_GAME;
             }
         }
-        if (IsKeyPressed(KEY_ESCAPE))
+        if (IsKeyPressed(KEY_ESCAPE)) {
+            g->help_open = 0;
             g->scene = SCENE_TITLE;
+        }
         if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
             ResetBoard(g);
             g->scene = SCENE_GAME;
@@ -3627,7 +4076,7 @@ void Game_Update(Game *g)
     }
 
     if (g->residual_combat) {
-        g->combat_timer -= GetFrameTime();
+        g->combat_timer -= GetFrameTime() * Game_CombatSpeedMul(g);
         if (g->combat_timer <= 0)
             StartCombatRound(g, COMBAT_NEXT_RESIDUAL);
         return;
@@ -3646,9 +4095,7 @@ void Game_Update(Game *g)
         if (IsKeyPressed(KEY_P) || IsKeyPressed(KEY_S))
             PlayerSkipTurn(g);
         else if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            if (ToolbarSkipHit(mx, my))
-                PlayerSkipTurn(g);
-            else if (CellAt(mx, my, &r, &c) && g->legal[r][c])
+            if (CellAt(mx, my, &r, &c) && g->legal[r][c])
                 PlaceStone(g, r, c);
         }
     }
@@ -3664,47 +4111,19 @@ void Game_Draw(Game *g)
     ClearBackground(COL_BG);
 
     if (g->scene == SCENE_TITLE) {
-        int teal_x = 150, pink_x = 330, stone_y = 370;
-        int easy_x = 100, hard_x = 260, diff_y = 470, diff_w = 120, diff_h = 36;
-        int start_x = SCREEN_W / 2 - 70, start_y = 530;
-        int easy_on = (g->difficulty == DIFF_EASY);
-        int hard_on = (g->difficulty == DIFF_HARD);
+        TitleSetupLayout L = TitleSetupLayoutGet();
         DrawGroundBackdrop();
-        DrawRectangle(0, 0, SCREEN_W, SCREEN_H, Fade(COL_TOPBAR, 0.55f));
-        DrawText("GEL REVERSI", SCREEN_W / 2 - MeasureText("GEL REVERSI", 36) / 2, 180, 36, COL_ACCENT);
-        DrawText("Choose your color", SCREEN_W / 2 - MeasureText("Choose your color", 18) / 2, 230, 18, WHITE);
-
-        DrawStone(teal_x, stone_y, 32, 1);
-        DrawStone(pink_x, stone_y, 32, 0);
-        if (g->player_is_teal) {
-            DrawCircleLines(teal_x, stone_y, 40, COL_ACCENT);
-            DrawCircleLines(teal_x, stone_y, 42, COL_ACCENT);
-            DrawText("YOU", teal_x - MeasureText("YOU", 16) / 2, stone_y + 48, 16, COL_ACCENT);
-            DrawText("AI", pink_x - MeasureText("AI", 16) / 2, stone_y + 48, 16, Fade(WHITE, 0.7f));
-        } else {
-            DrawCircleLines(pink_x, stone_y, 40, COL_ACCENT);
-            DrawCircleLines(pink_x, stone_y, 42, COL_ACCENT);
-            DrawText("AI", teal_x - MeasureText("AI", 16) / 2, stone_y + 48, 16, Fade(WHITE, 0.7f));
-            DrawText("YOU", pink_x - MeasureText("YOU", 16) / 2, stone_y + 48, 16, COL_ACCENT);
-        }
-
-        DrawText("Difficulty", SCREEN_W / 2 - MeasureText("Difficulty", 16) / 2, 440, 16, Fade(WHITE, 0.85f));
-        DrawRectangle(easy_x, diff_y, diff_w, diff_h, easy_on ? (Color){ 40, 90, 55, 255 } : (Color){ 24, 48, 34, 255 });
-        DrawRectangleLinesEx((Rectangle){ (float)easy_x, (float)diff_y, (float)diff_w, (float)diff_h }, 2,
-                             easy_on ? COL_ACCENT : COL_LEAF);
-        DrawText("EASY", easy_x + (diff_w - MeasureText("EASY", 18)) / 2, diff_y + 9, 18,
-                 easy_on ? COL_ACCENT : WHITE);
-        DrawRectangle(hard_x, diff_y, diff_w, diff_h, hard_on ? (Color){ 40, 90, 55, 255 } : (Color){ 24, 48, 34, 255 });
-        DrawRectangleLinesEx((Rectangle){ (float)hard_x, (float)diff_y, (float)diff_w, (float)diff_h }, 2,
-                             hard_on ? COL_ACCENT : COL_LEAF);
-        DrawText("HARD", hard_x + (diff_w - MeasureText("HARD", 18)) / 2, diff_y + 9, 18,
-                 hard_on ? COL_ACCENT : WHITE);
-
-        DrawRectangle(start_x, start_y, 140, 40, (Color){ 40, 90, 55, 255 });
-        DrawRectangleLinesEx((Rectangle){ (float)start_x, (float)start_y, 140, 40 }, 2, COL_LEAF);
-        DrawText("START", start_x + (140 - MeasureText("START", 20)) / 2, start_y + 10, 20, WHITE);
+        DrawRectangle(0, 0, SCREEN_W, UI_TOPBAR_H, COL_TOPBAR);
+        DrawTitleBattleHero(g);
+        DrawRectangle(0, UI_TOPBAR_H + UI_BATTLE_H, SCREEN_W, UI_TOOLBAR_H, COL_TOOLBAR);
+        DrawTitleToolbarHints();
+        DrawRectangle(0, UI_TOPBAR_H + UI_BATTLE_H + UI_TOOLBAR_H, SCREEN_W,
+                      SCREEN_H - (UI_TOPBAR_H + UI_BATTLE_H + UI_TOOLBAR_H),
+                      Fade(COL_TOPBAR, 0.45f));
+        DrawTitleSetupMenu(g);
         DrawText("1/2 difficulty  |  Enter to start",
-                 SCREEN_W / 2 - MeasureText("1/2 difficulty  |  Enter to start", 12) / 2, 590, 12, Fade(WHITE, 0.65f));
+                 SCREEN_W / 2 - MeasureText("1/2 difficulty  |  Enter to start", 12) / 2,
+                 L.start_y + L.start_h + 18, 12, Fade(WHITE, 0.65f));
         return;
     }
 
@@ -3733,7 +4152,7 @@ void Game_Draw(Game *g)
 
     DrawRectangle(0, 0, SCREEN_W, UI_TOPBAR_H, COL_TOPBAR);
     DrawCircle(18, UI_TOPBAR_H / 2, 8, g->player_is_teal ? COL_TEAM_P : COL_TEAM_E);
-    DrawText("GEL REVERSI", 32, 12, 16, WHITE);
+    DrawText("JELLY REVERSI", 32, 12, 16, WHITE);
     {
         const char *turn;
         Color tc;
@@ -3782,17 +4201,21 @@ void Game_Draw(Game *g)
 
     DrawRectangle(0, UI_TOPBAR_H + UI_BATTLE_H, SCREEN_W, UI_TOOLBAR_H, COL_TOOLBAR);
     {
-        int tb_y = UI_TOPBAR_H + UI_BATTLE_H + 6;
+        int tb_y = ToolbarBtnY();
         int can_pass = !g->animating && g->combat_phase == COMBAT_IDLE && !g->residual_combat &&
                        g->current == CELL_PLAYER && !g->board_over;
         int show_battle_skip = g->residual_combat && g->scene == SCENE_GAME;
+        Rectangle speed_r = ToolbarBtnRect(TB_SPEED);
+        Rectangle mute_r = ToolbarBtnRect(TB_MUTE);
+        Rectangle help_r = ToolbarBtnRect(TB_HELP);
         if (show_battle_skip)
             DrawToolbarBtn(12, tb_y, 64, "SKIP", 1, 1);
         else
             DrawToolbarBtn(12, tb_y, 64, "PASS", can_pass, 0);
-        DrawToolbarBtn(SCREEN_W / 2 - 70, tb_y, 40, "x1", 1, 0);
-        DrawToolbarBtn(SCREEN_W / 2 - 20, tb_y, 40, "M", 1, 0);
-        DrawToolbarBtn(SCREEN_W / 2 + 30, tb_y, 40, "?", 1, 0);
+        DrawToolbarBtn((int)speed_r.x, tb_y, (int)speed_r.width, SpeedLabel(g->combat_speed), 1, 0);
+        DrawToolbarBtn((int)mute_r.x, tb_y, (int)mute_r.width, NULL, 1, 0);
+        DrawMuteIcon((int)(mute_r.x + mute_r.width / 2), (int)(mute_r.y + mute_r.height / 2), g->muted);
+        DrawToolbarBtn((int)help_r.x, tb_y, (int)help_r.width, "?", 1, 0);
 #if DEBUG_ITEMS
         DrawText("1-7 ITEM", SCREEN_W - 78, tb_y + 8, 12, Fade(COL_ACCENT, 0.75f));
 #endif
@@ -3800,4 +4223,7 @@ void Game_Draw(Game *g)
 
     DrawBoard(g);
     DrawSummonFlies(g);
+
+    if (g->help_open)
+        DrawHelpOverlay();
 }

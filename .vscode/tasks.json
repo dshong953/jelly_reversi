@@ -2,11 +2,11 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "build-gel-reversi",
+      "label": "build-jelly-reversi",
       "type": "shell",
       "command": ".\\build.bat",
       "options": {
-        "cwd": "${workspaceFolder}/gel_reversi",
+        "cwd": "${workspaceFolder}/jelly_reversi",
         "env": {
           "PATH": "C:\\Users\\blueb\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\\mingw64\\bin;${env:PATH}"
         }
@@ -23,11 +23,11 @@
       }
     },
     {
-      "label": "run-gel-reversi",
+      "label": "run-jelly-reversi",
       "type": "process",
-      "command": "${workspaceFolder}/gel_reversi/build/gel_reversi.exe",
+      "command": "${workspaceFolder}/jelly_reversi/build/jelly_reversi.exe",
       "options": {
-        "cwd": "${workspaceFolder}/gel_reversi"
+        "cwd": "${workspaceFolder}/jelly_reversi"
       },
       "dependsOn": [],
       "problemMatcher": [],

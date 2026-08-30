@@ -2,12 +2,12 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Gel Reversi: 실행",
+      "name": "Jelly Reversi: 실행",
       "type": "node-terminal",
       "request": "launch",
-      "command": ".\\build\\gel_reversi.exe",
-      "cwd": "${workspaceFolder}/gel_reversi",
-      "preLaunchTask": "build-gel-reversi"
+      "command": ".\\build\\jelly_reversi.exe",
+      "cwd": "${workspaceFolder}/jelly_reversi",
+      "preLaunchTask": "build-jelly-reversi"
     }
   ]
 }

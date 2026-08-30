@@ -1,11 +1,11 @@
-#ifndef GEL_REVERSI_GAME_H
-#define GEL_REVERSI_GAME_H
+#ifndef JELLY_REVERSI_GAME_H
+#define JELLY_REVERSI_GAME_H
 
 #include "raylib.h"
 
 #include <stdint.h>
 
-/* Phase 3: othello + summon/merge + combat + items */
+/* Phase 4: othello + summon/merge + combat + items + options */
 
 #define SCREEN_W 480
 #define SCREEN_H 800
@@ -52,6 +52,12 @@ typedef enum {
     DIFF_EASY = 0,
     DIFF_HARD = 1
 } Difficulty;
+
+typedef enum {
+    SPEED_1X = 0,
+    SPEED_2X,
+    SPEED_4X
+} CombatSpeed;
 
 typedef enum {
     COMBAT_IDLE = 0,
@@ -204,7 +210,16 @@ typedef struct {
     float lvup_fx_t[2][LANE_N];
     float heal_fx_t[2][LANE_N];
     float poison_tick_fx_t[2][LANE_N];
+
+    /* phase 4: focus target + toolbar options */
+    int focus_lane;       /* 0..7, -1 = none */
+    CombatSpeed combat_speed;
+    int muted;
+    int help_open;
 } Game;
+
+int Game_IsMuted(const Game *g);
+float Game_CombatSpeedMul(const Game *g);
 
 void Game_Init(Game *g);
 void Game_Update(Game *g);
@@ -213,5 +228,6 @@ void Game_FrameInit(void);
 void Game_FrameShutdown(void);
 void Game_FrameBegin(void);
 void Game_FrameEnd(void);
+void Game_SetWindowIcon(void);
 
 #endif

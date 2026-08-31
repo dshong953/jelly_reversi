@@ -9,7 +9,7 @@ WINDRES ?= windres
 CFLAGS = -O2 -std=c99 -Wall -Wextra -DPLATFORM_DESKTOP -I$(RAYLIB_SRC) -Isrc
 LDFLAGS = -Lbuild -lraylib -lopengl32 -lgdi32 -lwinmm -lshell32 -s
 
-SRCS = src/main.c src/game.c src/audio.c src/window_icon.c
+SRCS = src/main.c src/game.c src/audio.c src/window_icon.c src/tutorial_font.c
 OBJS = $(SRCS:src/%.c=build/%.o) build/app_icon.o
 
 .PHONY: all clean size raylib run icon
@@ -19,7 +19,7 @@ all: build/jelly_reversi.exe size
 build:
 	mkdir -p build
 
-build/%.o: src/%.c src/game.h | build
+build/%.o: src/%.c src/game.h src/tutorial_font.h | build
 	$(CC) $(CFLAGS) -c $< -o $@
 
 build/libraylib.a: | build

@@ -9,7 +9,6 @@
 
 #define SCREEN_W 480
 #define SCREEN_H 800
-#define WINDOW_SCALE_DEFAULT 2
 #define BOARD_N 8
 #define MAX_FLIPS 64
 #define LANE_N 8
@@ -218,6 +217,7 @@ typedef struct {
     CombatSpeed combat_speed;
     int muted;
     int help_open;
+    int help_page; /* -1 closed, 0..2 tutorial page */
 } Game;
 
 int Game_IsMuted(const Game *g);
@@ -231,6 +231,8 @@ void Game_FrameShutdown(void);
 void Game_FrameBegin(void);
 void Game_FrameEnd(void);
 void Game_InitTaskbarAppId(void);
+void Game_DefaultWindowSize(int *out_w, int *out_h);
+void Game_CenterWindow(int win_w, int win_h);
 void Game_SetWindowIcon(void);
 void Game_DrawAppIcon(int cx, int cy, int size);
 void Game_UnloadAppIcon(void);

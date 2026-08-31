@@ -216,11 +216,12 @@ void Game_SetWindowIcon(void)
 {
 #if defined(_WIN32)
     HWND hwnd = (HWND)GetWindowHandle();
-    HINSTANCE inst = GetModuleHandleW(NULL);
     int cx = GetSystemMetrics(SM_CXICON);
     int cy = GetSystemMetrics(SM_CYICON);
     int csx = GetSystemMetrics(SM_CXSMICON);
     int csy = GetSystemMetrics(SM_CYSMICON);
+    Image big_img;
+    Image small_img;
     HICON big;
     HICON small;
 
@@ -232,16 +233,14 @@ void Game_SetWindowIcon(void)
     if (csx < 1) csx = 16;
     if (csy < 1) csy = 16;
 
-    big = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, cx, cy, 0);
-    small = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, csx, csy, 0);
-    if (!big || !small) {
-        Image big_img = MakeAppIconImage(cx > cy ? cx : cy);
-        Image small_img = MakeAppIconImage(csx > csy ? csx : csy);
-        if (!big) big = CreateHIconFromImage(big_img);
-        if (!small) small = CreateHIconFromImage(small_img);
-        UnloadImage(big_img);
-        UnloadImage(small_img);
-    }
+  /* Same raster as build/app_icon.ico (MakeAppIconImage). Taskbar uses the ICO
+   * embedded in the exe; title bar uses these HICONs. */
+    big_img = MakeAppIconImage(cx > cy ? cx : cy);
+    small_img = MakeAppIconImage(csx > csy ? csx : csy);
+    big = CreateHIconFromImage(big_img);
+    small = CreateHIconFromImage(small_img);
+    UnloadImage(big_img);
+    UnloadImage(small_img);
 
     if (hwnd) {
         LONG_PTR ex;
@@ -280,8 +279,6 @@ static int g_app_icon_tex_ready = 0;
 
 void Game_DrawAppIcon(int cx, int cy, int size)
 {
-    const float zoom = 1.28f;
-    float inset;
     Rectangle src, dst;
 
     if (size < 8) size = 8;
@@ -293,13 +290,7 @@ void Game_DrawAppIcon(int cx, int cy, int size)
     }
     if (g_app_icon_tex.id == 0) return;
 
-    inset = (1.0f - 1.0f / zoom) * 0.5f;
-    src = (Rectangle){
-        g_app_icon_tex.width * inset,
-        g_app_icon_tex.height * inset,
-        g_app_icon_tex.width * (1.0f - 2.0f * inset),
-        g_app_icon_tex.height * (1.0f - 2.0f * inset)
-    };
+    src = (Rectangle){ 0, 0, (float)g_app_icon_tex.width, (float)g_app_icon_tex.height };
     dst = (Rectangle){
         (float)(cx - size / 2),
         (float)(cy - size / 2),
@@ -319,40 +310,75 @@ void Game_UnloadAppIcon(void)
 }
 
 #ifdef ICON_GEN_MAIN
-/* Embed PNG images inside ICO (Vista+). Best transparency for Explorer. */
-static void WriteIcoPngMulti(const char *path, Image *imgs, int count)
+static int IcoDib32PayloadSize(int w, int h)
+{
+    int mask_stride = ((w + 31) / 32) * 4;
+    return 40 + w * h * 4 + mask_stride * h;
+}
+
+static int WriteIcoDib32Image(FILE *f, const Image *img)
+{
+    BITMAPINFOHEADER bih;
+    int w = img->width;
+    int h = img->height;
+    int mask_stride = ((w + 31) / 32) * 4;
+    unsigned char *mask;
+    int x;
+    int y;
+
+    memset(&bih, 0, sizeof(bih));
+    bih.biSize = (DWORD)sizeof(bih);
+    bih.biWidth = w;
+    bih.biHeight = h * 2;
+    bih.biPlanes = 1;
+    bih.biBitCount = 32;
+    bih.biCompression = BI_RGB;
+    bih.biSizeImage = (DWORD)(w * h * 4);
+    fwrite(&bih, sizeof(bih), 1, f);
+
+    for (y = h - 1; y >= 0; y--) {
+        for (x = 0; x < w; x++) {
+            Color c = GetImageColor(*img, x, y);
+            unsigned char px[4] = { c.b, c.g, c.r, c.a };
+            fwrite(px, 4, 1, f);
+        }
+    }
+
+    mask = (unsigned char *)calloc((size_t)mask_stride * (size_t)h, 1);
+    if (!mask)
+        return 0;
+    for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+            Color c = GetImageColor(*img, x, y);
+            if (c.a < 128) {
+                int row = h - 1 - y;
+                mask[row * mask_stride + x / 8] |= (unsigned char)(0x80 >> (x & 7));
+            }
+        }
+    }
+    fwrite(mask, (size_t)mask_stride * (size_t)h, 1, f);
+    free(mask);
+    return IcoDib32PayloadSize(w, h);
+}
+
+static void WriteIcoDibMulti(const char *path, Image *imgs, int count)
 {
     FILE *f;
     int i;
     int offset;
-    int *png_sizes;
-    unsigned char **pngs;
+    int *payload_sizes;
 
-    png_sizes = (int *)calloc((size_t)count, sizeof(int));
-    pngs = (unsigned char **)calloc((size_t)count, sizeof(unsigned char *));
-    if (!png_sizes || !pngs) {
-        free(png_sizes);
-        free(pngs);
+    payload_sizes = (int *)calloc((size_t)count, sizeof(int));
+    if (!payload_sizes)
         return;
-    }
 
-    for (i = 0; i < count; i++) {
-        pngs[i] = ExportImageToMemory(imgs[i], ".png", &png_sizes[i]);
-        if (!pngs[i] || png_sizes[i] <= 0) {
-            int j;
-            for (j = 0; j < i; j++) MemFree(pngs[j]);
-            free(pngs);
-            free(png_sizes);
-            return;
-        }
-    }
+    for (i = 0; i < count; i++)
+        payload_sizes[i] = IcoDib32PayloadSize(imgs[i].width, imgs[i].height);
 
     offset = 6 + 16 * count;
     f = fopen(path, "wb");
     if (!f) {
-        for (i = 0; i < count; i++) MemFree(pngs[i]);
-        free(pngs);
-        free(png_sizes);
+        free(payload_sizes);
         return;
     }
 
@@ -363,38 +389,38 @@ static void WriteIcoPngMulti(const char *path, Image *imgs, int count)
     for (i = 0; i < count; i++) {
         int w = imgs[i].width;
         int h = imgs[i].height;
+        int size = payload_sizes[i];
         fputc(w >= 256 ? 0 : (unsigned char)w, f);
         fputc(h >= 256 ? 0 : (unsigned char)h, f);
         fputc(0, f);
         fputc(0, f);
         fputc(1, f); fputc(0, f);
         fputc(32, f); fputc(0, f);
-        fwrite(&png_sizes[i], 4, 1, f);
+        fwrite(&size, 4, 1, f);
         fwrite(&offset, 4, 1, f);
-        offset += png_sizes[i];
+        offset += size;
     }
 
-    for (i = 0; i < count; i++) {
-        fwrite(pngs[i], 1, (size_t)png_sizes[i], f);
-        MemFree(pngs[i]);
-    }
+    for (i = 0; i < count; i++)
+        WriteIcoDib32Image(f, &imgs[i]);
 
     fclose(f);
-    free(pngs);
-    free(png_sizes);
+    free(payload_sizes);
 }
 
 int main(int argc, char **argv)
 {
-    Image imgs[3];
+    static const int sizes[] = { 16, 32, 48, 64, 128 };
+    Image imgs[(int)(sizeof(sizes) / sizeof(sizes[0]))];
     const char *out = (argc > 1) ? argv[1] : "build/app_icon.ico";
-    imgs[0] = MakeAppIconImage(16);
-    imgs[1] = MakeAppIconImage(32);
-    imgs[2] = MakeAppIconImage(48);
-    WriteIcoPngMulti(out, imgs, 3);
-    UnloadImage(imgs[0]);
-    UnloadImage(imgs[1]);
-    UnloadImage(imgs[2]);
+    int i;
+    int count = (int)(sizeof(sizes) / sizeof(sizes[0]));
+
+    for (i = 0; i < count; i++)
+        imgs[i] = MakeAppIconImage(sizes[i]);
+    WriteIcoDibMulti(out, imgs, count);
+    for (i = 0; i < count; i++)
+        UnloadImage(imgs[i]);
     return 0;
 }
 #endif

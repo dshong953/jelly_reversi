@@ -4,11 +4,14 @@
 int main(void)
 {
     Game game;
+    int win_w, win_h;
 
     Game_InitTaskbarAppId();
+    Game_DefaultWindowSize(&win_w, &win_h);
     SetConfigFlags(FLAG_WINDOW_RESIZABLE);
-    InitWindow(SCREEN_W * WINDOW_SCALE_DEFAULT, SCREEN_H * WINDOW_SCALE_DEFAULT, "Jelly Reversi");
+    InitWindow(win_w, win_h, "Jelly Reversi");
     Game_SetWindowIcon();
+    Game_CenterWindow(win_w, win_h);
     SetWindowMinSize(SCREEN_W, SCREEN_H);
     SetTargetFPS(60);
     SetRandomSeed(0xF11Fu);
@@ -21,6 +24,7 @@ int main(void)
     /* Second apply: first post-build launch often needs a refresh after the
      * window has fully registered with the shell. */
     Game_SetWindowIcon();
+    Game_CenterWindow(win_w, win_h);
 
     while (!WindowShouldClose()) {
         Game_Update(&game);

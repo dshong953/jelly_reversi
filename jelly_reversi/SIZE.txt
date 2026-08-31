@@ -1,3 +1,3 @@
-1207808 bytes (build/jelly_reversi.exe)
+1425920 bytes (build/jelly_reversi.exe)
 Limit: 1474560 bytes
 Status: UNDER LIMIT

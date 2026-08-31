@@ -45,7 +45,7 @@ gcc -O2 -std=c99 -Wall -Wextra -DPLATFORM_DESKTOP -Ithird_party/raylib/src -Isrc
 if errorlevel 1 exit /b 1
 gcc -O2 -std=c99 -Wall -Wextra -DPLATFORM_DESKTOP -Ithird_party/raylib/src -Isrc -c src/tutorial_font.c -o build/tutorial_font.o
 if errorlevel 1 exit /b 1
-gcc -o build/jelly_reversi.exe build/main.o build/game.o build/audio.o build/window_icon.o build/tutorial_font.o build/app_icon.o -Lbuild -lraylib -lopengl32 -lgdi32 -lwinmm -lshell32 -s
+gcc -mwindows -o build/jelly_reversi.exe build/main.o build/game.o build/audio.o build/window_icon.o build/tutorial_font.o build/app_icon.o -Lbuild -lraylib -lopengl32 -lgdi32 -lwinmm -lshell32 -s
 if errorlevel 1 exit /b 1
 
 for %%A in (build\jelly_reversi.exe) do (

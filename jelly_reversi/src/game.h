@@ -22,10 +22,13 @@
 
 #define SHIELD_AMOUNT 20
 #define HEAL_AMOUNT 10
-#define POISON_TICK_DMG 4
-#define BOARD_EDGE_ATK_PER_LEVEL 2
-#define BOARD_EDGE_ATK_MIN       1   /* stone winner floor when level sum is not behind */
-#define BOARD_EDGE_SHIELD_PER_LEVEL 4
+#define POISON_TICK_DMG 6
+/* Reversi win bonus: original ATK gap×2×units / shield gap×4, scaled to 2/3 (÷1.5) */
+#define BOARD_EDGE_ATK_NUM     4
+#define BOARD_EDGE_ATK_DEN     3
+#define BOARD_EDGE_ATK_MIN     1   /* stone winner floor when level sum is not behind */
+#define BOARD_EDGE_SHIELD_NUM  8
+#define BOARD_EDGE_SHIELD_DEN  3
 #define ITEM_MARK_CHANCE 12          /* flat % per flip candidate stone */
 
 typedef enum {
@@ -232,6 +235,7 @@ void Game_FrameBegin(void);
 void Game_FrameEnd(void);
 void Game_InitTaskbarAppId(void);
 void Game_DefaultWindowSize(int *out_w, int *out_h);
+void Game_ApplyWindowLayout(void);
 void Game_CenterWindow(int win_w, int win_h);
 void Game_SetWindowIcon(void);
 void Game_DrawAppIcon(int cx, int cy, int size);

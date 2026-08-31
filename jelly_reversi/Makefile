@@ -8,6 +8,7 @@ CC = gcc
 WINDRES ?= windres
 CFLAGS = -O2 -std=c99 -Wall -Wextra -DPLATFORM_DESKTOP -I$(RAYLIB_SRC) -Isrc
 LDFLAGS = -Lbuild -lraylib -lopengl32 -lgdi32 -lwinmm -lshell32 -s
+LDFLAGS_GUI = -mwindows $(LDFLAGS)
 
 SRCS = src/main.c src/game.c src/audio.c src/window_icon.c src/tutorial_font.c
 OBJS = $(SRCS:src/%.c=build/%.o) build/app_icon.o
@@ -35,7 +36,7 @@ build/app_icon.o: src/app_icon.rc build/app_icon.ico
 	$(WINDRES) src/app_icon.rc -o build/app_icon.o
 
 build/jelly_reversi.exe: $(OBJS) build/libraylib.a
-	$(CC) -o $@ $(OBJS) $(LDFLAGS)
+	$(CC) -o $@ $(OBJS) $(LDFLAGS_GUI)
 
 size: build/jelly_reversi.exe
 	@echo ==== EXE SIZE ====

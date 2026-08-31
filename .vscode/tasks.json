@@ -24,17 +24,29 @@
     },
     {
       "label": "run-jelly-reversi",
-      "type": "process",
-      "command": "${workspaceFolder}/jelly_reversi/build/jelly_reversi.exe",
+      "type": "shell",
+      "command": ".\\build\\jelly_reversi.exe",
       "options": {
         "cwd": "${workspaceFolder}/jelly_reversi"
       },
-      "dependsOn": [],
       "problemMatcher": [],
       "presentation": {
         "reveal": "silent",
         "panel": "shared",
         "focus": false
+      }
+    },
+    {
+      "label": "kill-jelly-reversi",
+      "type": "shell",
+      "windows": {
+        "command": "taskkill /IM jelly_reversi.exe /F 2>$null; exit 0"
+      },
+      "command": "pkill -f jelly_reversi || true",
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "never",
+        "close": true
       }
     }
   ]

@@ -7,6 +7,7 @@
 
 static Font g_tutorial_font = { 0 };
 static int g_tutorial_font_ready = 0;
+static const int TUTORIAL_FONT_LOAD_SIZE = 56;
 
 static const char *TUTORIAL_FONT_PATHS[] = {
     "C:\\Windows\\Fonts\\malgunbd.ttf",
@@ -21,14 +22,14 @@ static int IsBreakChar(unsigned char c)
 
 static void TutorialFontLoadFromFile(const char *path)
 {
-    g_tutorial_font = LoadFontEx(path, 48, (int *)TUTORIAL_FONT_CODEPOINTS, TUTORIAL_FONT_CODEPOINT_COUNT);
+    g_tutorial_font = LoadFontEx(path, TUTORIAL_FONT_LOAD_SIZE, (int *)TUTORIAL_FONT_CODEPOINTS, TUTORIAL_FONT_CODEPOINT_COUNT);
     if (g_tutorial_font.texture.id != 0)
         SetTextureFilter(g_tutorial_font.texture, TEXTURE_FILTER_POINT);
 }
 
 static void TutorialFontLoadEmbedded(void)
 {
-    g_tutorial_font = LoadFontFromMemory(".ttf", TUTORIAL_FONT_DATA, (int)TUTORIAL_FONT_DATA_SIZE, 48,
+    g_tutorial_font = LoadFontFromMemory(".ttf", TUTORIAL_FONT_DATA, (int)TUTORIAL_FONT_DATA_SIZE, TUTORIAL_FONT_LOAD_SIZE,
                                        (int *)TUTORIAL_FONT_CODEPOINTS, TUTORIAL_FONT_CODEPOINT_COUNT);
     if (g_tutorial_font.texture.id != 0)
         SetTextureFilter(g_tutorial_font.texture, TEXTURE_FILTER_POINT);

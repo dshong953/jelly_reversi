@@ -8,10 +8,10 @@ int main(void)
     Game_InitTaskbarAppId();
     SetConfigFlags(FLAG_WINDOW_RESIZABLE);
     /* InitWindow must run before monitor queries (GLFW init). */
-    InitWindow(SCREEN_W, SCREEN_H, "Jelly Reversi");
+    InitWindow(DESIGN_W, DESIGN_H, "Jelly Reversi");
     Game_SetWindowIcon();
     Game_ApplyWindowLayout();
-    SetWindowMinSize(SCREEN_W, SCREEN_H);
+    SetWindowMinSize(DESIGN_W, DESIGN_H);
     SetTargetFPS(60);
     SetRandomSeed(0xF11Fu);
 

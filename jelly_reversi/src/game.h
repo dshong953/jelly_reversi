@@ -7,18 +7,23 @@
 
 /* Phase 5: othello + summon/merge + combat + items + options + audio */
 
-#define SCREEN_W 480
-#define SCREEN_H 800
+#define RENDER_SCALE 2
+#define S(v) ((v) * (RENDER_SCALE))
+
+#define DESIGN_W 480
+#define DESIGN_H 800
+#define SCREEN_W (DESIGN_W * RENDER_SCALE)
+#define SCREEN_H (DESIGN_H * RENDER_SCALE)
 #define BOARD_N 8
 #define MAX_FLIPS 64
 #define LANE_N 8
 #define UNIT_LV_MAX 6
 #define MAX_ITEM_MARKS 2
 
-#define UI_TOPBAR_H 40
-#define UI_BATTLE_H 260
-#define UI_TOOLBAR_H 44
-#define BOARD_PX 400
+#define UI_TOPBAR_H (40 * RENDER_SCALE)
+#define UI_BATTLE_H (260 * RENDER_SCALE)
+#define UI_TOOLBAR_H (44 * RENDER_SCALE)
+#define BOARD_PX (400 * RENDER_SCALE)
 
 #define SHIELD_AMOUNT 20
 #define HEAL_AMOUNT 10

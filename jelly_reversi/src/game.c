@@ -132,11 +132,20 @@ static const Color COL_POISON_BODY = { 178, 88, 218, 255 };
 static const Color COL_POISON_HI = { 210, 145, 238, 255 };
 static const Color COL_POISON_SH = { 140, 68, 188, 255 };
 static const Color COL_HEAL_TX   = { 80, 220, 120, 255 };
-static const Color COL_TITLE_DIFF_ON  = { 30, 54, 40, 255 };
+static const Color COL_TITLE_DIFF_ON  = { 48, 88, 66, 255 };
 static const Color COL_TITLE_DIFF_OFF = { 20, 36, 28, 255 };
 static const Color COL_TITLE_DIFF_EDGE = { 62, 108, 72, 255 };
+static const Color COL_TITLE_DIFF_EDGE_ON = { 88, 140, 98, 255 };
 static const Color COL_TITLE_START    = { 196, 142, 32, 255 };
 static const Color COL_TITLE_START_EDGE = { 255, 220, 70, 255 };
+static const Color COL_DIFF_HARD_TX = { 255, 150, 130, 255 };
+
+static Color DifficultyTextColor(int difficulty)
+{
+    if (difficulty == DIFF_HARD)
+        return COL_DIFF_HARD_TX;
+    return Fade(COL_ACCENT, 0.92f);
+}
 
 static void DrawShieldBubbleBehind(int cx, int cy, float alpha, int ox, int oy)
 {
@@ -144,10 +153,10 @@ static void DrawShieldBubbleBehind(int cx, int cy, float alpha, int ox, int oy)
     Color ring_o = Fade((Color){ 100, 195, 255, 255 }, 0.50f * alpha);
     Color ring_i = Fade((Color){ 230, 250, 255, 255 }, 0.42f * alpha);
 
-    DrawEllipse(cx + ox, cy + oy - 4, 24, 18, fill);
-    DrawEllipseLines(cx + ox, cy + oy - 4, 26, 20, ring_o);
-    DrawEllipseLines(cx + ox, cy + oy - 4, 22, 17, ring_i);
-    DrawEllipseLines(cx + ox, cy + oy - 4, 18, 14, Fade(ring_o, 0.55f * alpha));
+    DrawEllipse(cx + ox, cy + oy - 4, S(24), S(18), fill);
+    DrawEllipseLines(cx + ox, cy + oy - 4, S(26), S(20), ring_o);
+    DrawEllipseLines(cx + ox, cy + oy - 4, S(22), S(17), ring_i);
+    DrawEllipseLines(cx + ox, cy + oy - 4, S(18), S(14), Fade(ring_o, 0.55f * alpha));
 }
 
 static void DrawJellyItemIconsOverlay(int cx, int cy, int level, float alpha, int ox, int oy,
@@ -157,11 +166,11 @@ static void DrawJellyItemIconsOverlay(int cx, int cy, int level, float alpha, in
         return;
 
     if ((items & ITEM_MASK_AOE) || (items & ITEM_MASK_STUN)) {
-        int by = cy + oy - 30 - level * 2;
-        float bob = sinf((float)GetTime() * 5.0f) * 2.0f;
+        int by = cy + oy - S(30) - level * S(2);
+        float bob = sinf((float)GetTime() * 5.0f) * (float)S(2);
         int has_aoe = (items & ITEM_MASK_AOE) != 0;
         int has_stun = (items & ITEM_MASK_STUN) != 0;
-        int split = (has_aoe && has_stun) ? 10 : 0;
+        int split = (has_aoe && has_stun) ? S(10) : 0;
         if (has_aoe)
             DrawItemPictogram(ITEM_AOE, cx + ox + split, by + (int)bob, 0.9f, alpha);
         if (has_stun)
@@ -171,7 +180,7 @@ static void DrawJellyItemIconsOverlay(int cx, int cy, int level, float alpha, in
     if (items & ITEM_MASK_HEAL) {
         char msg[8];
         sprintf(msg, "+%d", HEAL_AMOUNT);
-        DrawText(msg, cx + ox + 18, cy + oy - 8, 12, Fade(COL_HEAL_TX, 0.85f * alpha));
+        DrawText(msg, cx + ox + S(18), cy + oy - S(8), S(12), Fade(COL_HEAL_TX, 0.85f * alpha));
     }
 }
 
@@ -2162,8 +2171,6 @@ static void UpdateViewport(void)
     float scale_y = (float)sh / (float)SCREEN_H;
     float scale = scale_x < scale_y ? scale_x : scale_y;
 
-    if (scale < 1.0f)
-        scale = 1.0f;
     g_vp.scale = scale;
     g_vp.ox = (sw - SCREEN_W * scale) * 0.5f;
     g_vp.oy = (sh - SCREEN_H * scale) * 0.5f;
@@ -2179,24 +2186,24 @@ void Game_DefaultWindowSize(int *out_w, int *out_h)
     int ww, wh;
 
     if (mw <= 0)
-        mw = SCREEN_W;
+        mw = DESIGN_W;
     if (mh <= 0)
-        mh = SCREEN_H;
+        mh = DESIGN_H;
 
-    scale = (float)mh * height_frac / (float)SCREEN_H;
+    scale = (float)mh * height_frac / (float)DESIGN_H;
     if (scale < 1.0f)
         scale = 1.0f;
-    wh = (int)(SCREEN_H * scale + 0.5f);
-    ww = (int)(SCREEN_W * scale + 0.5f);
+    wh = (int)(DESIGN_H * scale + 0.5f);
+    ww = (int)(DESIGN_W * scale + 0.5f);
     if (ww > mw) {
-        scale = (float)mw / (float)SCREEN_W;
-        ww = (int)(SCREEN_W * scale + 0.5f);
-        wh = (int)(SCREEN_H * scale + 0.5f);
+        scale = (float)mw / (float)DESIGN_W;
+        ww = (int)(DESIGN_W * scale + 0.5f);
+        wh = (int)(DESIGN_H * scale + 0.5f);
     }
-    if (ww < SCREEN_W)
-        ww = SCREEN_W;
-    if (wh < SCREEN_H)
-        wh = SCREEN_H;
+    if (ww < DESIGN_W)
+        ww = DESIGN_W;
+    if (wh < DESIGN_H)
+        wh = DESIGN_H;
     if (out_w)
         *out_w = ww;
     if (out_h)
@@ -2251,10 +2258,13 @@ void Game_FrameInit(void)
     UpdateViewport();
 }
 
+static void BackdropShutdown(void);
+
 void Game_FrameShutdown(void)
 {
     TutorialFont_Shutdown();
     Game_UnloadAppIcon();
+    BackdropShutdown();
     if (g_frame_rt_ready) {
         UnloadRenderTexture(g_frame_rt);
         g_frame_rt_ready = 0;
@@ -2320,7 +2330,7 @@ static int BoardOriginX(void)
 
 static int BoardOriginY(void)
 {
-    return UI_TOPBAR_H + UI_BATTLE_H + UI_TOOLBAR_H + 8;
+    return UI_TOPBAR_H + UI_BATTLE_H + UI_TOOLBAR_H + S(8);
 }
 
 static int CellAt(int mx, int my, int *out_r, int *out_c)
@@ -2357,18 +2367,18 @@ static FlipAnim *FindFlip(Game *g, int r, int c)
 
 static void DrawDashedRect(int x, int y, int w, int h, Color col)
 {
-    int i, step = 4, gap = 3;
+    int i, step = S(4), gap = S(3);
     for (i = 0; i < w; i += step + gap) {
         int len = step;
         if (i + len > w) len = w - i;
-        DrawRectangle(x + i, y, len, 2, col);
-        DrawRectangle(x + i, y + h - 2, len, 2, col);
+        DrawRectangle(x + i, y, len, S(2), col);
+        DrawRectangle(x + i, y + h - S(2), len, S(2), col);
     }
     for (i = 0; i < h; i += step + gap) {
         int len = step;
         if (i + len > h) len = h - i;
-        DrawRectangle(x, y + i, 2, len, col);
-        DrawRectangle(x + w - 2, y + i, 2, len, col);
+        DrawRectangle(x, y + i, S(2), len, col);
+        DrawRectangle(x + w - S(2), y + i, S(2), len, col);
     }
 }
 
@@ -2386,16 +2396,20 @@ static void DrawStoneScaled(int cx, int cy, int radius, int is_teal, float scale
     Color sh = is_teal ? COL_TEAM_P_SH : COL_TEAM_E_SH;
     float sx = scale_x;
     int rw, rh;
+    int inset = S(2);
+    int hi_r;
     if (sx < 0.08f) sx = 0.08f;
     rw = (int)(radius * sx);
     rh = radius;
     if (rw < 1) rw = 1;
-    DrawEllipse(cx + 1, cy + 2, rw, rh, Fade(BLACK, 0.35f));
+    DrawEllipse(cx + S(1), cy + S(2), rw, rh, Fade(BLACK, 0.35f));
     DrawEllipse(cx, cy, rw, rh, sh);
-    DrawEllipse(cx, cy, rw > 2 ? rw - 2 : rw, rh > 2 ? rh - 2 : rh, body);
-    if (rw > 4) {
+    DrawEllipse(cx, cy, rw > inset ? rw - inset : rw, rh > inset ? rh - inset : rh, body);
+    if (rw > S(4)) {
         DrawEllipse(cx - rw / 3, cy - rh / 3, rw / 3, rh / 3, Fade(hi, 0.9f));
-        DrawCircle(cx - rw / 4, cy - rh / 4, 2, WHITE);
+        hi_r = S(2);
+        if (hi_r < 1) hi_r = 1;
+        DrawCircle(cx - rw / 4, cy - rh / 4, hi_r, WHITE);
     }
 }
 
@@ -2407,15 +2421,15 @@ static void DrawStone(int cx, int cy, int radius, int is_teal)
 static void DrawToolbarSetupBadge(const Game *g)
 {
     const char *diff = (g->difficulty == DIFF_HARD) ? "HARD" : "EASY";
-    const int fs = 11;
-    const int stone_r = 6;
-    const int gap = 5;
-    int x = 12;
-    int mid_y = UI_TOPBAR_H + UI_BATTLE_H + 22;
+    const int fs = S(14);
+    const int stone_r = S(9);
+    const int gap = S(6);
+    int x = S(12);
+    int mid_y = UI_TOPBAR_H + UI_BATTLE_H + S(22);
     int stone_cx = x + stone_r;
 
     DrawStone(stone_cx, mid_y, stone_r, g->player_is_teal);
-    DrawText(diff, stone_cx + stone_r + gap, mid_y - fs / 2 + 1, fs, Fade(WHITE, 0.82f));
+    DrawText(diff, stone_cx + stone_r + gap, mid_y - fs / 2 + 1, fs, DifficultyTextColor(g->difficulty));
 }
 
 static void DrawFlippingStone(const Game *g, int cx, int cy, int radius, const FlipAnim *f)
@@ -2459,198 +2473,356 @@ static Color MixRGB(Color a, Color b, float t)
     };
 }
 
-/* Forest canopy mound: dark base + mid leaf mass + soft lit edge */
-static void DrawBigCanopy(int cx, int cy, int rw, int rh, Color dark, Color mid, Color lit)
+static unsigned BgHash(int x, int y, int seed)
 {
-    DrawEllipse(cx, cy, rw, rh, dark);
-    DrawEllipse(cx - rw / 5, cy - rh / 5, rw * 3 / 4, rh * 3 / 4, mid);
-    DrawEllipse(cx - rw / 3, cy - rh / 3, rw / 3, rh / 4, lit);
-    DrawEllipse(cx + rw / 6, cy - rh / 8, rw / 4, rh / 5, MixRGB(mid, lit, 0.4f));
-    DrawEllipse(cx - rw / 2, cy + rh / 3, rw / 3, rh / 3, dark);
-    DrawEllipse(cx + rw / 3, cy + rh / 4, rw / 4, rh / 3, dark);
-    DrawEllipse(cx, cy + rh / 2 - 4, rw / 5, rh / 4, mid);
+    unsigned h = (unsigned)x * 374761393u + (unsigned)y * 668265263u + (unsigned)seed * 982451653u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
 }
 
-static void DrawTreeTrunk(int x, int top, int bot, int w, Color col)
+static void DrawSpikyGrassBlade(int x, int base_y, int h, int lean, Color blade, Color tip_col)
 {
-    int mid = (top + bot) / 2;
-    DrawRectangle(x - w / 2, top, w, bot - top, col);
-    DrawRectangle(x - w / 2 - 1, mid - 8, w / 3, 10, Fade(col, 0.7f));
-    DrawRectangle(x + w / 4, mid + 6, w / 3, 8, Fade(col, 0.55f));
-}
-
-/* Leafy plant growing up from the ground (not hanging vines). */
-static void DrawGroundPlant(int base_x, int base_y, int h, int lean, Color stem, Color leaf)
-{
-    int i;
-    int tip_x = base_x + lean;
+    int w = S(3) + h / 3;
+    int tip_x = x + lean;
     int tip_y = base_y - h;
-    for (i = 0; i <= h; i++) {
-        float t = (float)i / (float)(h > 0 ? h : 1);
-        int x = base_x + (int)(lean * t);
-        int y = base_y - i;
-        DrawRectangle(x, y, 2, 1, stem);
-    }
-    /* paired leaves along the stem */
-    for (i = 4; i < h - 2; i += 5) {
-        float t = (float)i / (float)h;
-        int x = base_x + (int)(lean * t);
-        int y = base_y - i;
-        int side = (i / 5) & 1 ? 1 : -1;
-        int lw = 7 + (i % 3);
-        DrawTriangle(
-            (Vector2){ (float)x, (float)(y + 2) },
-            (Vector2){ (float)(x + side * lw), (float)(y - 3) },
-            (Vector2){ (float)(x + side * 2), (float)(y - 5) },
-            leaf);
-        DrawTriangle(
-            (Vector2){ (float)x, (float)(y + 1) },
-            (Vector2){ (float)(x + side * (lw - 2)), (float)(y - 1) },
-            (Vector2){ (float)(x + side), (float)(y - 3) },
-            Fade(leaf, 0.8f));
-    }
-    DrawEllipse(tip_x + 1, tip_y, 5, 4, leaf);
-    DrawEllipse(tip_x - 3, tip_y + 2, 4, 3, Fade(leaf, 0.85f));
-    DrawEllipse(tip_x + 4, tip_y + 1, 4, 3, MixRGB(leaf, stem, 0.25f));
+    Vector2 tip = { (float)tip_x, (float)tip_y };
+    Vector2 bl = { (float)(x - w), (float)base_y };
+    Vector2 br = { (float)(x + w), (float)base_y };
+    Vector2 ctr = { (float)x, (float)base_y };
+    DrawTriangle(tip, bl, ctr, blade);
+    DrawTriangle(tip, br, ctr, MixRGB(blade, tip_col, 0.45f));
 }
 
-static void DrawForegroundGrass(int path_bot)
+static void DrawGrassTuft(int base_x, int base_y, int seed, Color blade, Color blade_lt, Color sun)
 {
-    int i;
-    Color blade = { 58, 128, 58, 255 };
-    Color blade_lt = { 78, 150, 72, 255 };
-    int fy = path_bot + 8;
-
-    DrawRectangle(0, path_bot, SCREEN_W, UI_BATTLE_H - path_bot, (Color){ 52, 112, 54, 255 });
-    for (i = 0; i < SCREEN_W; i += 4) {
-        int h = 6 + ((i * 13) % 8);
-        DrawRectangle(i, fy - h, 2, h, ((i / 4) & 1) ? blade : blade_lt);
+    int b, n = 2 + (int)(BgHash(base_x, base_y, seed) % 2);
+    (void)sun;
+    for (b = 0; b < n; b++) {
+        unsigned h = BgHash(base_x, base_y, seed + b * 59);
+        int bh = S(10) + (int)((h >> 4) % (unsigned)S(12));
+        int lean = (((int)(h % 9)) - 4) * RENDER_SCALE;
+        int ox = (b - n / 2) * S(3) + (int)((h >> 8) % 3) - 1;
+        Color c = ((h >> 16) & 1) ? blade_lt : blade;
+        DrawSpikyGrassBlade(base_x + ox, base_y, bh, lean, c, blade_lt);
     }
 }
 
 static void DrawDirtPath(int y, int h)
 {
     int x, py;
-    Color deep = { 92, 58, 32, 255 };
-    Color mid = { 140, 96, 54, 255 };
-    Color lit = { 178, 132, 78, 255 };
-    Color track = { 110, 72, 40, 255 };
+    Color deep = { 68, 40, 22, 255 };
+    Color mid = { 118, 76, 42, 255 };
+    Color lit = { 162, 112, 62, 255 };
+    Color tan = { 188, 140, 82, 255 };
+    Color shadow = { 42, 26, 14, 255 };
 
     for (py = 0; py < h; py++) {
-        float t = (float)py / (float)(h > 1 ? h - 1 : 1);
-        Color row = MixRGB(deep, MixRGB(mid, lit, 0.55f),
-                           t < 0.45f ? t / 0.45f : (1.0f - (t - 0.45f) / 0.55f));
+        float ty = (float)py / (float)(h > 1 ? h - 1 : 1);
         for (x = 0; x < SCREEN_W; x++) {
             float hx = (float)x / (float)SCREEN_W;
-            float wave = sinf(hx * 6.283f * 2.2f + (float)py * 0.07f) * 0.12f;
-            float groove = sinf(hx * 6.283f * 1.1f + 1.2f) * 0.08f;
-            float mix = 0.18f + wave + groove;
-            if (mix < 0) mix = 0;
-            if (mix > 0.55f) mix = 0.55f;
-            DrawPixel(x, y + py, MixRGB(row, lit, mix));
+            float band_a = sinf(hx * 6.2831853f * 0.55f + ty * 1.4f) * 0.5f + 0.5f;
+            float band_b = sinf(hx * 6.2831853f * 0.9f + (float)py * 0.06f + 0.9f) * 0.5f + 0.5f;
+            float band_c = sinf(hx * 6.2831853f * 0.28f + (float)py * 0.04f + 2.0f) * 0.5f + 0.5f;
+            float band_d = sinf(hx * 6.2831853f * 1.2f + ty * 2.6f + 1.3f) * 0.5f + 0.5f;
+            Color base = MixRGB(deep, mid, band_c * 0.42f + ty * 0.10f);
+            float top_sh = ty < 0.14f ? (0.14f - ty) / 0.14f * 0.32f : 0.0f;
+            float bot_sh = ty > 0.86f ? (ty - 0.86f) / 0.14f * 0.28f : 0.0f;
+            base = MixRGB(base, lit, band_a * 0.34f);
+            base = MixRGB(base, tan, band_b * 0.26f);
+            base = MixRGB(base, mid, band_d * 0.14f);
+            {
+                float center = 1.0f - fabsf(hx - 0.5f) * 1.4f;
+                if (center < 0.0f) center = 0.0f;
+                base = MixRGB(base, tan, center * 0.16f * (1.0f - ty * 0.3f));
+            }
+            base = MixRGB(base, shadow, top_sh);
+            base = MixRGB(base, deep, bot_sh);
+            DrawPixel(x, y + py, base);
         }
     }
+}
 
-    /* worn wheel-track arcs across the road */
+static void DrawForegroundGrass(int path_bot)
+{
+    int x, row;
+    Color blade = { 58, 128, 58, 255 };
+    Color blade_lt = { 82, 158, 72, 255 };
+    Color blade_sun = { 108, 178, 78, 255 };
+    int fy = path_bot + S(8);
+    int band_h = UI_BATTLE_H - path_bot;
+
     for (x = 0; x < SCREEN_W; x++) {
-        float hx = (float)x / (float)SCREEN_W;
-        int y1 = y + 22 + (int)(sinf(hx * 6.283f * 1.4f) * 7.0f);
-        int y2 = y + 58 + (int)(sinf(hx * 6.283f * 1.25f + 0.8f) * 8.0f);
-        DrawPixel(x, y1, Fade(track, 0.45f));
-        DrawPixel(x, y1 + 1, Fade(track, 0.25f));
-        DrawPixel(x, y2, Fade(track, 0.4f));
-        DrawPixel(x, y2 + 1, Fade(lit, 0.2f));
+        for (row = 0; row < band_h; row++) {
+            float t = (float)row / (float)(band_h > 1 ? band_h - 1 : 1);
+            Color c = MixRGB(blade_lt, blade, t * 0.45f);
+            if (t > 0.55f) c = MixRGB(c, blade, (t - 0.55f) / 0.45f * 0.35f);
+            DrawPixel(x, path_bot + row, c);
+        }
+    }
+    for (x = 0; x < SCREEN_W; ) {
+        unsigned h = BgHash(x, fy, 3200);
+        int gap = S(6 + (int)(h % 7));
+        DrawGrassTuft(x, fy, (int)(h >> 8), blade, blade_lt, blade_sun);
+        x += gap;
+    }
+    for (x = S(8); x < SCREEN_W; x += S(20 + (BgHash(x, fy + S(5), 3300) % 8))) {
+        unsigned h = BgHash(x, fy + S(5), 3400);
+        DrawGrassTuft(x, fy + S(2), (int)(h >> 4), blade_lt, blade, blade_sun);
     }
 }
 
 static void DrawUpperGrassBand(int path_y)
 {
-    int x;
-    Color grass = { 72, 140, 68, 255 };
+    int x, row;
+    Color grass = { 68, 132, 62, 255 };
     Color grass_dk = { 48, 108, 52, 255 };
+    Color grass_lt = { 88, 158, 72, 255 };
+    Color grass_sun = { 112, 178, 78, 255 };
 
-    DrawRectangle(0, path_y - 18, SCREEN_W, 18, grass);
-    for (x = 0; x < SCREEN_W; x += 7) {
-        int h = 4 + ((x * 17) % 5);
-        DrawRectangle(x, path_y - 18 - h, 3, h + 2, ((x / 7) & 1) ? grass : grass_dk);
+    for (x = 0; x < SCREEN_W; x++) {
+        for (row = 0; row < S(20); row++) {
+            float t = (float)row / (float)(S(20) - 1);
+            Color c = MixRGB(grass_lt, grass, t * 0.55f);
+            if (row > S(10)) c = MixRGB(c, grass_dk, ((float)row - (float)S(10)) / (float)(S(20) - S(10) - 1) * 0.2f);
+            DrawPixel(x, path_y - row, c);
+        }
+    }
+    for (x = 0; x < SCREEN_W; ) {
+        unsigned h = BgHash(x, path_y, 2400);
+        int gap = S(7 + (int)(h % 8));
+        DrawGrassTuft(x, path_y, (int)(h >> 8), grass, grass_lt, grass_sun);
+        x += gap;
     }
 }
 
 static RenderTexture2D g_bg_rt;
 static int g_bg_ready = 0;
+static Texture2D g_tree_bg_tex;
+static int g_tree_bg_ready = 0;
+
+static const char *TREE_BG_PATHS[] = {
+    "tree_background.png",
+    "../tree_background.png",
+    "../../tree_background.png",
+    NULL
+};
+
+static int TreePixelLum(Color c)
+{
+    return (int)c.r + (int)c.g + (int)c.b;
+}
+
+static int ShouldRemoveTreeOutline(const Color *src, int w, int h, int x, int y)
+{
+    Color p = src[y * w + x];
+    int lum, n = 0, avg = 0, k;
+    static const int dx[8] = { 0, 1, 0, -1, 1, 1, -1, -1 };
+    static const int dy[8] = { -1, 0, 1, 0, -1, 1, 1, -1 };
+
+    if (p.a < 200)
+        return 0;
+    lum = TreePixelLum(p);
+    for (k = 0; k < 8; k++) {
+        int nx = x + dx[k];
+        int ny = y + dy[k];
+        Color nbr;
+        int nl;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h)
+            continue;
+        nbr = src[ny * w + nx];
+        if (nbr.a < 200)
+            continue;
+        nl = TreePixelLum(nbr);
+        avg += nl;
+        n++;
+    }
+    if (n < 3)
+        return 0;
+    avg /= n;
+    if (lum < 120)
+        return 1;
+    if (lum < 155 && avg - lum >= 16)
+        return 1;
+    if (lum < 175 && (int)p.g < (int)p.r + 40 && (int)p.b < (int)p.g + 30 && avg - lum >= 20)
+        return 1;
+    return 0;
+}
+
+/* Lower shrub band: softer green strokes and brown sprout outlines. */
+static int ShouldRemoveBushOutline(const Color *src, int w, int h, int x, int y)
+{
+    Color p = src[y * w + x];
+    int lum, n = 0, avg = 0, k;
+    static const int dx[8] = { 0, 1, 0, -1, 1, 1, -1, -1 };
+    static const int dy[8] = { -1, 0, 1, 0, -1, 1, 1, -1 };
+
+    if (ShouldRemoveTreeOutline(src, w, h, x, y))
+        return 1;
+
+    if (p.a < 200)
+        return 0;
+    lum = TreePixelLum(p);
+    for (k = 0; k < 8; k++) {
+        int nx = x + dx[k];
+        int ny = y + dy[k];
+        Color nbr;
+        int nl;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h)
+            continue;
+        nbr = src[ny * w + nx];
+        if (nbr.a < 200)
+            continue;
+        nl = TreePixelLum(nbr);
+        avg += nl;
+        n++;
+    }
+    if (n < 3)
+        return 0;
+    avg /= n;
+    if (lum < 210 && avg - lum >= 8)
+        return 1;
+    if (lum < 250 && (int)p.g >= (int)p.r - 8 && (int)p.g >= (int)p.b - 8 && avg - lum >= 10)
+        return 1;
+    if (lum < 120 && (int)p.r >= (int)p.g - 30)
+        return 1;
+    return 0;
+}
+
+static void ImageSoftenOutlinesPass(Image *img, int bush_mode, int y_start, int pass_count)
+{
+    int w = img->width;
+    int h = img->height;
+    int x, y, pass;
+    Color *src;
+    Color *dst;
+    size_t n;
+
+    if (!img->data || w < 3 || h < 3 || pass_count <= 0)
+        return;
+    if (y_start < 1)
+        y_start = 1;
+    if (y_start > h - 2)
+        return;
+
+    n = (size_t)w * (size_t)h;
+    src = (Color *)img->data;
+    dst = (Color *)MemAlloc(n * sizeof(Color));
+    if (!dst)
+        return;
+
+    for (pass = 0; pass < pass_count; pass++) {
+        memcpy(dst, src, n * sizeof(Color));
+        for (y = y_start; y < h - 1; y++) {
+            for (x = 1; x < w - 1; x++) {
+                size_t i = (size_t)y * (size_t)w + (size_t)x;
+                int k, count = 0;
+                float r = 0.0f, g = 0.0f, b = 0.0f;
+                static const int dx[8] = { 0, 1, 0, -1, 1, 1, -1, -1 };
+                static const int dy[8] = { -1, 0, 1, 0, -1, 1, 1, -1 };
+                int remove = bush_mode
+                    ? ShouldRemoveBushOutline(src, w, h, x, y)
+                    : ShouldRemoveTreeOutline(src, w, h, x, y);
+                int (*is_outline)(const Color *, int, int, int, int) = bush_mode
+                    ? ShouldRemoveBushOutline
+                    : ShouldRemoveTreeOutline;
+
+                if (!remove)
+                    continue;
+                for (k = 0; k < 8; k++) {
+                    int nx = x + dx[k];
+                    int ny = y + dy[k];
+                    Color nbr = src[(size_t)ny * (size_t)w + (size_t)nx];
+                    if (is_outline(src, w, h, nx, ny) || nbr.a < 200)
+                        continue;
+                    r += (float)nbr.r;
+                    g += (float)nbr.g;
+                    b += (float)nbr.b;
+                    count++;
+                }
+                if (count >= 2) {
+                    dst[i].r = (unsigned char)(r / (float)count + 0.5f);
+                    dst[i].g = (unsigned char)(g / (float)count + 0.5f);
+                    dst[i].b = (unsigned char)(b / (float)count + 0.5f);
+                    dst[i].a = src[i].a;
+                }
+            }
+        }
+        memcpy(src, dst, n * sizeof(Color));
+    }
+    MemFree(dst);
+}
+
+static void ImageSoftenTreeOutlines(Image *img)
+{
+    int bush_y;
+
+    if (!img->data || img->width < 3 || img->height < 3)
+        return;
+
+    ImageSoftenOutlinesPass(img, 0, 1, 5);
+    bush_y = img->height * 52 / 100;
+    ImageSoftenOutlinesPass(img, 1, bush_y, 4);
+}
+
+static int EnsureTreeBackgroundTexture(void)
+{
+    int i;
+
+    if (g_tree_bg_ready) return g_tree_bg_tex.id != 0;
+    for (i = 0; TREE_BG_PATHS[i]; i++) {
+        Image img;
+        if (!FileExists(TREE_BG_PATHS[i])) continue;
+        img = LoadImage(TREE_BG_PATHS[i]);
+        if (img.data == NULL) continue;
+        if (img.width > 2400) {
+            int nw = 2116;
+            int nh = (int)((float)img.height * (float)nw / (float)img.width + 0.5f);
+            ImageResize(&img, nw, nh);
+        }
+        ImageSoftenTreeOutlines(&img);
+        /* Light harmonize with lower grass band. */
+        ImageColorTint(&img, (Color){ 190, 215, 165, 255 });
+        ImageColorBrightness(&img, -6);
+        g_tree_bg_tex = LoadTextureFromImage(img);
+        UnloadImage(img);
+        if (g_tree_bg_tex.id != 0) {
+            SetTextureFilter(g_tree_bg_tex, TEXTURE_FILTER_BILINEAR);
+            g_tree_bg_ready = 1;
+            return 1;
+        }
+    }
+    g_tree_bg_ready = 1;
+    return 0;
+}
+
+static void DrawTreeBackgroundImage(int path_y)
+{
+    float draw_h;
+
+    if (!EnsureTreeBackgroundTexture()) return;
+    draw_h = (float)g_tree_bg_tex.height * (float)SCREEN_W / (float)g_tree_bg_tex.width;
+    if (draw_h > (float)(path_y - S(18))) draw_h = (float)(path_y - S(18));
+    DrawTexturePro(
+        g_tree_bg_tex,
+        (Rectangle){ 0.0f, 0.0f, (float)g_tree_bg_tex.width, (float)g_tree_bg_tex.height },
+        (Rectangle){ 0.0f, 0.0f, (float)SCREEN_W, draw_h },
+        (Vector2){ 0.0f, 0.0f },
+        0.0f,
+        WHITE);
+}
 
 static void EnsureBackdropCached(void)
 {
     /* Keep dirt path band fixed: layout / unit placement depend on these. */
-    const int path_y = 130;
-    const int path_h = 95;
-    Color far_green = { 118, 148, 78, 255 };
-    Color mid_sil = { 18, 48, 36, 255 };
-    Color bush = { 28, 72, 42, 255 };
-    int i;
+    const int path_y = S(130);
+    const int path_h = S(95);
 
     if (g_bg_ready) return;
     g_bg_rt = LoadRenderTexture(SCREEN_W, UI_BATTLE_H);
     BeginTextureMode(g_bg_rt);
-    ClearBackground((Color){ 36, 78, 44, 255 });
+    ClearBackground((Color){ 72, 140, 64, 255 });
 
-    /* Far pale trunks / canopy haze */
-    {
-        int py;
-        for (py = 0; py < 100; py++) {
-            Color c = MixRGB((Color){ 150, 168, 92, 255 }, (Color){ 88, 120, 62, 255 },
-                             (float)py / 100.0f);
-            DrawRectangle(0, py, SCREEN_W, 1, c);
-        }
-    }
-    for (i = 0; i < 9; i++) {
-        int tx = 20 + i * 54 + ((i * 7) % 11);
-        DrawRectangle(tx, 35, 10 + (i % 3) * 2, 70, Fade(far_green, 0.55f + (i % 3) * 0.08f));
-    }
-
-    /* Dense top canopy silhouettes */
-    DrawEllipse(SCREEN_W / 2, -6, 300, 42, (Color){ 10, 28, 18, 255 });
-    DrawBigCanopy(70, 28, 90, 42,
-                  (Color){ 12, 34, 22, 255 },
-                  (Color){ 22, 52, 34, 255 },
-                  (Color){ 40, 78, 48, 255 });
-    DrawBigCanopy(220, 18, 110, 48,
-                  (Color){ 10, 30, 20, 255 },
-                  (Color){ 20, 48, 32, 255 },
-                  (Color){ 36, 72, 44, 255 });
-    DrawBigCanopy(380, 26, 100, 44,
-                  (Color){ 14, 36, 24, 255 },
-                  (Color){ 24, 54, 36, 255 },
-                  (Color){ 42, 80, 50, 255 });
-
-    /* Mid-ground dark trees */
-    DrawTreeTrunk(55, 40, 108, 14, mid_sil);
-    DrawTreeTrunk(155, 34, 112, 16, mid_sil);
-    DrawTreeTrunk(280, 38, 110, 15, mid_sil);
-    DrawTreeTrunk(400, 36, 112, 17, mid_sil);
-    DrawBigCanopy(55, 48, 70, 40, mid_sil, bush, (Color){ 44, 92, 56, 255 });
-    DrawBigCanopy(155, 42, 85, 46, mid_sil, bush, (Color){ 40, 88, 52, 255 });
-    DrawBigCanopy(280, 46, 78, 42, mid_sil, bush, (Color){ 46, 96, 58, 255 });
-    DrawBigCanopy(400, 44, 88, 48, mid_sil, bush, (Color){ 42, 90, 54, 255 });
-
-    /* Shrub fringe + leafy plants rising from the ground */
-    DrawEllipse(40, 112, 36, 16, bush);
-    DrawEllipse(120, 108, 42, 18, mid_sil);
-    DrawEllipse(210, 114, 38, 15, bush);
-    DrawEllipse(300, 110, 44, 17, mid_sil);
-    DrawEllipse(390, 112, 40, 16, bush);
-    DrawEllipse(460, 114, 34, 14, mid_sil);
-    {
-        Color stem = { 36, 78, 44, 255 };
-        Color leaf_a = { 52, 118, 58, 255 };
-        Color leaf_b = { 40, 96, 50, 255 };
-        DrawGroundPlant(72, 118, 28, 4, stem, leaf_a);
-        DrawGroundPlant(168, 120, 34, -5, stem, leaf_b);
-        DrawGroundPlant(248, 117, 24, 3, stem, leaf_a);
-        DrawGroundPlant(318, 119, 32, -4, stem, leaf_b);
-        DrawGroundPlant(408, 118, 30, 5, stem, leaf_a);
-        DrawGroundPlant(452, 120, 22, -3, stem, leaf_b);
-    }
+    DrawTreeBackgroundImage(path_y);
 
     DrawUpperGrassBand(path_y);
     DrawDirtPath(path_y, path_h);
@@ -2670,21 +2842,35 @@ static void DrawGroundBackdrop(void)
         WHITE);
 }
 
+static void BackdropShutdown(void)
+{
+    if (g_tree_bg_ready && g_tree_bg_tex.id != 0) {
+        UnloadTexture(g_tree_bg_tex);
+        g_tree_bg_tex = (Texture2D){ 0 };
+    }
+    g_tree_bg_ready = 0;
+    if (g_bg_ready) {
+        UnloadRenderTexture(g_bg_rt);
+        g_bg_rt = (RenderTexture2D){ 0 };
+        g_bg_ready = 0;
+    }
+}
+
 static void DrawUnitHudAt(int cx, int cy, int hp, int max_hp, int level, int is_teal, float alpha,
                           int shield, int poisoned)
 {
     char lv[8];
     char hp_s[16];
-    int bar_w = 52;
+    int bar_w = S(52);
     int bar_h = 6;
     int bar_x = cx - bar_w / 2;
-    int bar_y = cy + 22;
+    int bar_y = cy + S(22);
     float ratio;
     int fill_w;
     Color fill = is_teal ? COL_TEAM_P : COL_TEAM_E;
 
     sprintf(lv, "Lv%d", level);
-    DrawText(lv, cx - MeasureText(lv, 10) / 2, bar_y - 11, 10, Fade(COL_ACCENT, alpha));
+    DrawText(lv, cx - MeasureText(lv, S(10)) / 2, bar_y - S(11), S(10), Fade(COL_ACCENT, alpha));
 
     ratio = (max_hp > 0) ? (float)hp / (float)max_hp : 0;
     if (ratio < 0) ratio = 0;
@@ -2705,12 +2891,12 @@ static void DrawUnitHudAt(int cx, int cy, int hp, int max_hp, int level, int is_
     DrawRectangleLinesEx((Rectangle){ (float)bar_x, (float)bar_y, (float)bar_w, (float)bar_h }, 1,
                          Fade(WHITE, 0.55f * alpha));
     sprintf(hp_s, "%d/%d", hp < 0 ? 0 : hp, max_hp);
-    DrawText(hp_s, cx - MeasureText(hp_s, 10) / 2, bar_y + 8, 10, Fade(WHITE, 0.9f * alpha));
+    DrawText(hp_s, cx - MeasureText(hp_s, S(10)) / 2, bar_y + S(8), S(10), Fade(WHITE, 0.9f * alpha));
 
     if (shield > 0) {
         char sh[16];
         sprintf(sh, "%d", shield);
-        DrawText(sh, cx - MeasureText(sh, 10) / 2, bar_y + 18, 10,
+        DrawText(sh, cx - MeasureText(sh, S(10)) / 2, bar_y + S(18), S(10),
                  Fade((Color){ 120, 200, 255, 255 }, alpha));
     }
 }
@@ -2723,12 +2909,13 @@ static void FillTri2(Vector2 a, Vector2 b, Vector2 c, Color col)
 }
 
 /* Heater shield: flat top, vertical sides, then taper to bottom tip. */
-static void DrawHeaterOutline(int cx, int cy, float sc, Vector2 out[5])
+static void DrawHeaterOutline(int cx, int cy, float sc, float aspect_y, Vector2 out[5])
 {
     float hw = 0.46f * sc;
-    float top_y = cy - 0.50f * sc;
-    float shoulder_y = cy + 0.04f * sc;
-    float tip_y = cy + 0.48f * sc;
+    float half_h = 0.50f * sc * aspect_y;
+    float top_y = cy - half_h;
+    float shoulder_y = cy + 0.06f * sc * aspect_y;
+    float tip_y = cy + half_h;
 
     out[0] = (Vector2){ cx - hw, top_y };       /* top-left */
     out[1] = (Vector2){ cx + hw, top_y };       /* top-right */
@@ -2740,6 +2927,8 @@ static void DrawHeaterOutline(int cx, int cy, float sc, Vector2 out[5])
 static void DrawItemPictogram(ItemId type, int cx, int cy, float s, float alpha)
 {
     Color a = Fade(COL_ACCENT, alpha);
+
+    s *= (float)RENDER_SCALE;
 
     switch (type) {
     case ITEM_POISON: { /* purple bubble */
@@ -2813,6 +3002,7 @@ static void DrawItemPictogram(ItemId type, int cx, int cy, float s, float alpha)
         Color rim = Fade((Color){ 70, 42, 8, 255 }, 0.70f * alpha);
         Color cream = Fade((Color){ 255, 246, 214, 255 }, alpha);
         Color gold = Fade((Color){ 230, 170, 40, 255 }, alpha);
+        const float aspect_y = 1.22f;
         float sc = 11.2f * s;
         float rim_w = 0.85f * s;
         Vector2 po[5];
@@ -2822,11 +3012,8 @@ static void DrawItemPictogram(ItemId type, int cx, int cy, float s, float alpha)
         Vector2 mid_bot;
         int k;
         if (rim_w < 0.75f) rim_w = 0.75f;
-        /* Slight lift so bottom tip clears the mark circle */
-        cy -= (int)(0.55f * s);
-        ctr.y = (float)cy;
-        DrawHeaterOutline(cx, cy, sc, po);
-        DrawHeaterOutline(cx, cy, sc - rim_w, pi);
+        DrawHeaterOutline(cx, cy, sc, aspect_y, po);
+        DrawHeaterOutline(cx, cy, sc - rim_w, aspect_y, pi);
         for (k = 0; k < 5; k++)
             FillTri2(ctr, po[k], po[(k + 1) % 5], rim);
         mid_top = (Vector2){ (float)cx, pi[0].y };
@@ -2853,9 +3040,9 @@ static void DrawItemPictogram(ItemId type, int cx, int cy, float s, float alpha)
 }
 
 /* Dirt path in battle RT: y=130 h=95 → keep jelly centers on the road. */
-static const int DIRT_PATH_Y = 130;
-static const int DIRT_PATH_H = 95;
-static const int TEAM_GAP_FROM_CENTER = 58; /* clear space between teams */
+static const int DIRT_PATH_Y = S(130);
+static const int DIRT_PATH_H = S(95);
+static const int TEAM_GAP_FROM_CENTER = S(58);
 
 /* Path band: flat Y on dirt; X by formation order. More gap vs enemy.
  * count==4 → 2x2 grid; count>SOFT_CAP → staggered two rows. */
@@ -2873,10 +3060,10 @@ static void UnitDisplayPos(int side_idx, int order, int count, int *out_x, int *
     if (order >= count) order = count - 1;
 
     if (side_idx == 0) {
-        x0 = 34.0f;
+        x0 = (float)S(34);
         x1 = (float)SCREEN_W * 0.5f - (float)TEAM_GAP_FROM_CENTER;
     } else {
-        x0 = (float)SCREEN_W - 34.0f;
+        x0 = (float)SCREEN_W - (float)S(34);
         x1 = (float)SCREEN_W * 0.5f + (float)TEAM_GAP_FROM_CENTER;
     }
 
@@ -2887,9 +3074,9 @@ static void UnitDisplayPos(int side_idx, int order, int count, int *out_x, int *
         t = 0.28f + (float)col * 0.44f;
         *out_x = (int)(x0 + t * (x1 - x0));
         if (row == 0)
-            *out_y = path0 - 6;   /* back row higher */
+            *out_y = path0 - S(6);   /* back row higher */
         else
-            *out_y = path1 - 20;  /* front on path */
+            *out_y = path1 - S(20);  /* front on path */
         return;
     }
 
@@ -2899,9 +3086,9 @@ static void UnitDisplayPos(int side_idx, int order, int count, int *out_x, int *
 
     if (count > LAYOUT_SOFT_CAP) {
         if (order & 1)
-            *out_y = path0 - 6;
+            *out_y = path0 - S(6);
         else
-            *out_y = path1 - 20;
+            *out_y = path1 - S(20);
     }
 }
 
@@ -2911,14 +3098,14 @@ static void TeamPlacementRect(int side_idx, Rectangle *out)
     int path1 = path0 + DIRT_PATH_H;
 
     if (side_idx == 0) {
-        out->x = 34.0f;
-        out->width = (float)SCREEN_W * 0.5f - (float)TEAM_GAP_FROM_CENTER - 34.0f;
+        out->x = (float)S(34);
+        out->width = (float)SCREEN_W * 0.5f - (float)TEAM_GAP_FROM_CENTER - (float)S(34);
     } else {
         out->x = (float)SCREEN_W * 0.5f + (float)TEAM_GAP_FROM_CENTER;
-        out->width = (float)SCREEN_W - 34.0f - out->x;
+        out->width = (float)SCREEN_W - (float)S(34) - out->x;
     }
-    out->y = (float)(path0 - 24);
-    out->height = (float)(path1 + 8 - (path0 - 24));
+    out->y = (float)(path0 - S(24));
+    out->height = (float)(path1 + S(8) - (path0 - S(24)));
 }
 
 static Color TeamColorForSide(const Game *g, int side_idx)
@@ -3008,7 +3195,7 @@ static void DrawReversiWinBonusBanner(const Game *g)
     char line2[32];
     const char *line1 = "REVERSI WIN BONUS!";
     float alpha;
-    int wi, fs1 = 15, fs2 = 12, bonus;
+    int wi, fs1 = S(15), fs2 = S(12), bonus;
     int x1, x2, y;
 
     wi = ReversiWinBonusActiveSide(g);
@@ -3228,7 +3415,7 @@ static void DrawSummonFlies(const Game *g)
         DrawCircle((int)x - rad / 3, (int)y - rad / 3, rad / 3, Fade(WHITE, 0.55f));
         if (u > 0.85f) {
             float pop = (u - 0.85f) / 0.15f;
-            DrawCircleLines((int)sf->x1, (int)sf->y1, (int)(12.0f + pop * 18.0f),
+            DrawCircleLines((int)sf->x1, (int)sf->y1, (int)((float)S(12) + pop * (float)S(18)),
                             Fade(COL_ACCENT, 1.0f - pop));
         }
     }
@@ -3243,6 +3430,7 @@ static void JellyDrawExtents(int level, float scale_mul, int *half_w, int *half_
     int dw, dh;
 
     if (s < 0.35f) s = 0.35f;
+    s *= (float)RENDER_SCALE;
     dw = (int)(JELLY_PX_W[lv] * s + 0.5f);
     dh = (int)(JELLY_PX_H[lv] * s + 0.5f);
     if (half_w) *half_w = dw / 2;
@@ -3297,13 +3485,14 @@ static void DrawJellyScaled(int cx, int cy, int level, int is_teal, float alpha,
     }
 
     if (s < 0.35f) s = 0.35f;
+    s *= (float)RENDER_SCALE;
     dw = (int)(sw * s + 0.5f);
     dh = (int)(sh * s + 0.5f);
     if (dw < 1) dw = 1;
     if (dh < 1) dh = 1;
     ox = cx - dw / 2;
     /* Foot-align: all levels share the same baseline under cy. */
-    oy = cy - dh + 10;
+    oy = cy - dh + S(10);
 
     pal[JELLY_PX_EMPTY] = BLANK;
     pal[JELLY_PX_OUT] = outline;
@@ -3473,7 +3662,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                                       (uint8_t)(mask & (uint8_t)~ITEM_MASK_HEAL));
             DrawUnitHudAt(cx, cy, UNIT_HP[disp_lv], UNIT_HP[disp_lv], disp_lv, is_teal,
                           0.45f, disp_shield, 0);
-            DrawRectangleLinesEx((Rectangle){ (float)(cx - 28), (float)(cy - 28), 56, 56 }, 1,
+            DrawRectangleLinesEx((Rectangle){ (float)(cx - S(28)), (float)(cy - S(28)), S(56), S(56) }, 1,
                                  Fade(COL_ACCENT, 0.55f));
             continue;
         }
@@ -3546,7 +3735,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                 if (t > 1.0f) t = 1.0f;
                 alpha = 1.0f - t;
                 scale_mul = 1.0f + t * 0.55f;
-                oy -= (int)(t * 22.0f);
+                oy -= (int)(t * (float)S(22));
             }
 
             if (disp_shield > 0)
@@ -3575,7 +3764,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                     float pulse = 0.45f + 0.35f * sinf(g->combat_anim_t * 14.0f);
                     DrawCircleLines(cx + ox, cy + oy, 26, Fade((Color){ 255, 140, 40, 255 }, pulse));
                     DrawCircleLines(cx + ox, cy + oy, 20, Fade((Color){ 255, 200, 80, 255 }, pulse));
-                    DrawText("AOE", cx + ox - MeasureText("AOE", 10) / 2, cy + oy + 22, 10,
+                    DrawText("AOE", cx + ox - MeasureText("AOE", S(10)) / 2, cy + oy + S(22), S(10),
                              Fade((Color){ 255, 180, 60, 255 }, pulse));
                 }
             }
@@ -3595,9 +3784,9 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
             /* Stunned unit's turn: blink outline + STUN label (no lunge) */
             if (is_stun_skip) {
                 float blink = 0.4f + 0.6f * fabsf(sinf((float)GetTime() * 4.2f));
-                DrawCircleLines(cx + ox, cy + oy, 24, Fade(COL_ACCENT, blink * alpha));
-                DrawCircleLines(cx + ox, cy + oy, 28, Fade(COL_ACCENT, blink * 0.7f * alpha));
-                DrawText("STUN", cx + ox - MeasureText("STUN", 12) / 2, cy + oy - 42, 12,
+                DrawCircleLines(cx + ox, cy + oy, S(24), Fade(COL_ACCENT, blink * alpha));
+                DrawCircleLines(cx + ox, cy + oy, S(28), Fade(COL_ACCENT, blink * 0.7f * alpha));
+                DrawText("STUN", cx + ox - MeasureText("STUN", S(12)) / 2, cy + oy - S(42), S(12),
                          Fade(COL_ACCENT, blink * alpha));
             }
 
@@ -3654,7 +3843,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                     sprintf(dmg, "0");
                 else
                     sprintf(dmg, "-%d", g->combat_strike_dmg);
-                DrawText(dmg, cx + ox + fx_hw - 2, cy + oy - fx_hh - 4 - (int)(rise * (10 + u->level)),
+                DrawText(dmg, cx + ox + fx_hw - 2, cy + oy - fx_hh - S(4) - (int)(rise * (S(10) + u->level)),
                          dmg_font, Fade((Color){ 255, 90, 90, 255 }, 1.0f - rise * 0.35f));
             }
             if (g->combat_phase == COMBAT_HIT && is_splash) {
@@ -3674,7 +3863,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                 }
                 sprintf(dmg, "-%d", sd);
                 DrawText(dmg, cx + ox - MeasureText(dmg, splash_font) / 2,
-                         cy + oy - fx_hh - 6 - (int)(rise * (12 + u->level)), splash_font,
+                         cy + oy - fx_hh - 6 - (int)(rise * (S(12) + u->level)), splash_font,
                          Fade((Color){ 255, 160, 40, 255 }, 1.0f - rise * 0.25f));
             }
 
@@ -3683,14 +3872,14 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                 float t = 1.0f - g->poison_tick_fx_t[side_idx][lane] / POISON_TICK_FX_DUR;
                 int tick_dmg = u->poisoned * POISON_TICK_DMG;
                 sprintf(msg, "-%d", tick_dmg);
-                DrawText(msg, cx + 18, cy - 8 - (int)(t * 18), 12,
+                DrawText(msg, cx + S(18), cy - S(8) - (int)(t * S(18)), S(12),
                          Fade(COL_POISON_TX, 1.0f - t * 0.4f));
             }
             if (g->heal_fx_t[side_idx][lane] > 0) {
                 char msg[8];
                 float t = 1.0f - g->heal_fx_t[side_idx][lane] / HEAL_FX_DUR;
                 sprintf(msg, "+%d", HEAL_AMOUNT);
-                DrawText(msg, cx + 18, cy - 8 - (int)(t * 18), 12,
+                DrawText(msg, cx + S(18), cy - S(8) - (int)(t * S(18)), S(12),
                          Fade(COL_HEAL_TX, 1.0f - t * 0.4f));
             }
 
@@ -3708,7 +3897,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                 } else {
                     sprintf(m, "+%d", ghost_lv[lane]);
                 }
-                DrawText(m, cx + 26, cy - 12, 14, col);
+                DrawText(m, cx + S(26), cy - S(12), S(14), col);
             }
         }
     }
@@ -3744,27 +3933,27 @@ static void DrawBattle(Game *g)
     DrawReversiWinBonusBanner(g);
 
     if (g->combat_phase == COMBAT_ATTACK) {
-        DrawText("ATK", SCREEN_W / 2 - MeasureText("ATK", 16) / 2,
-                 UI_TOPBAR_H + 8, 16, COL_ACCENT);
+        DrawText("ATK", SCREEN_W / 2 - MeasureText("ATK", S(16)) / 2,
+                 UI_TOPBAR_H + S(8), S(16), COL_ACCENT);
     } else if (g->combat_phase == COMBAT_STUN_SKIP) {
         float blink = 0.45f + 0.55f * fabsf(sinf((float)GetTime() * 4.2f));
-        DrawText("STUN", SCREEN_W / 2 - MeasureText("STUN", 16) / 2,
-                 UI_TOPBAR_H + 8, 16, Fade(COL_ACCENT, blink));
+        DrawText("STUN", SCREEN_W / 2 - MeasureText("STUN", S(16)) / 2,
+                 UI_TOPBAR_H + S(8), S(16), Fade(COL_ACCENT, blink));
     } else if (g->combat_phase == COMBAT_HIT) {
-        DrawText("HIT", SCREEN_W / 2 - MeasureText("HIT", 16) / 2,
-                 UI_TOPBAR_H + 8, 16, (Color){ 255, 120, 120, 255 });
+        DrawText("HIT", SCREEN_W / 2 - MeasureText("HIT", S(16)) / 2,
+                 UI_TOPBAR_H + S(8), S(16), (Color){ 255, 120, 120, 255 });
     } else if (g->combat_phase == COMBAT_DEATH) {
-        DrawText("KO", SCREEN_W / 2 - MeasureText("KO", 16) / 2,
-                 UI_TOPBAR_H + 8, 16, (Color){ 255, 200, 80, 255 });
+        DrawText("KO", SCREEN_W / 2 - MeasureText("KO", S(16)) / 2,
+                 UI_TOPBAR_H + S(8), S(16), (Color){ 255, 200, 80, 255 });
     } else if (g->residual_combat) {
-        DrawText("BATTLE!", SCREEN_W / 2 - MeasureText("BATTLE!", 18) / 2,
-                 UI_TOPBAR_H + UI_BATTLE_H / 2 - 8, 18, COL_ACCENT);
+        DrawText("BATTLE!", SCREEN_W / 2 - MeasureText("BATTLE!", S(18)) / 2,
+                 UI_TOPBAR_H + UI_BATTLE_H / 2 - S(8), S(18), COL_ACCENT);
     }
 }
 
 static int ToolbarBtnY(void)
 {
-    return UI_TOPBAR_H + UI_BATTLE_H + 6;
+    return UI_TOPBAR_H + UI_BATTLE_H + S(6);
 }
 
 typedef enum {
@@ -3779,13 +3968,13 @@ static Rectangle ToolbarBtnRect(ToolbarBtn btn)
     int y = ToolbarBtnY();
     switch (btn) {
     case TB_PASS_SKIP: return (Rectangle){
-        (float)(BoardOriginX() + BOARD_PX - 64),
+        (float)(BoardOriginX() + BOARD_PX - S(64)),
         (float)y,
-        64.0f, 32.0f
+        (float)S(64), (float)S(32)
     };
-    case TB_SPEED:     return (Rectangle){ (float)(SCREEN_W / 2 - 70), (float)y, 40.0f, 32.0f };
-    case TB_MUTE:      return (Rectangle){ (float)(SCREEN_W / 2 - 20), (float)y, 40.0f, 32.0f };
-    case TB_HELP:      return (Rectangle){ (float)(SCREEN_W / 2 + 30), (float)y, 40.0f, 32.0f };
+    case TB_SPEED:     return (Rectangle){ (float)(SCREEN_W / 2 - S(70)), (float)y, (float)S(40), (float)S(32) };
+    case TB_MUTE:      return (Rectangle){ (float)(SCREEN_W / 2 - S(20)), (float)y, (float)S(40), (float)S(32) };
+    case TB_HELP:      return (Rectangle){ (float)(SCREEN_W / 2 + S(30)), (float)y, (float)S(40), (float)S(32) };
     default:           return (Rectangle){ 0, 0, 0, 0 };
     }
 }
@@ -3987,21 +4176,24 @@ typedef struct {
 } HelpOverlayLayout;
 
 #define HELP_PAGE_COUNT 3
-#define HELP_PANEL_H 680.0f
-#define HELP_NAV_H 48.0f
+#define HELP_PANEL_H (float)(680 * RENDER_SCALE)
+#define HELP_NAV_H (float)S(48)
 #define HELP_NAV_PAD 8.0f
-#define HELP_NAV_BTN_H 40.0f
-#define HELP_NAV_BTN_W 40.0f
-#define HELP_FS_TITLE 26
-#define HELP_FS_BODY 19
-#define HELP_FS_BODY_GAP 7
-#define HELP_FS_ITEM 18
-#define HELP_FS_ITEM_GAP 5
-#define HELP_FS_ITEM_ROW 30
-#define HELP_FS_NAV 20
-#define HELP_FS_CLOSE 21
-#define HELP_FS_ARROW_BTN 26
-#define HELP_FS_CAP 16
+#define HELP_NAV_BTN_H (float)S(40)
+#define HELP_NAV_BTN_W (float)S(40)
+#define HELP_FS_TITLE S(26)
+#define HELP_FS_BODY S(19)
+#define HELP_FS_BODY_GAP S(7)
+#define HELP_FS_ITEM S(18)
+#define HELP_FS_ITEM_GAP S(5)
+#define HELP_FS_ITEM_ROW S(30)
+#define HELP_FS_NAV S(20)
+#define HELP_FS_CLOSE S(21)
+#define HELP_FS_ARROW_BTN S(26)
+#define HELP_FS_CAP S(16)
+
+#define HELP_CLOSE_BTN_SZ (float)S(36)
+#define HELP_CLOSE_INSET (float)S(8)
 
 static HelpOverlayLayout HelpOverlayLayoutGet(int page)
 {
@@ -4010,8 +4202,10 @@ static HelpOverlayLayout HelpOverlayLayoutGet(int page)
     float btn_y;
     float close_w = 68.0f;
 
-    L.panel = (Rectangle){ 24.0f, (float)(UI_TOPBAR_H + 8), 432.0f, HELP_PANEL_H };
-    L.btn_close = (Rectangle){ L.panel.x + L.panel.width - 36.0f, L.panel.y + 8.0f, 28.0f, 28.0f };
+    L.panel = (Rectangle){ (float)S(24), (float)(UI_TOPBAR_H + S(8)), (float)S(432), HELP_PANEL_H };
+    L.btn_close = (Rectangle){ L.panel.x + L.panel.width - HELP_CLOSE_INSET - HELP_CLOSE_BTN_SZ,
+                               L.panel.y + HELP_CLOSE_INSET,
+                               HELP_CLOSE_BTN_SZ, HELP_CLOSE_BTN_SZ };
     nav_y = L.panel.y + L.panel.height - HELP_NAV_H - HELP_NAV_PAD;
     L.nav_bar = (Rectangle){ L.panel.x, nav_y, L.panel.width, HELP_NAV_H };
     btn_y = nav_y + (HELP_NAV_H - HELP_NAV_BTN_H) * 0.5f;
@@ -4019,28 +4213,29 @@ static HelpOverlayLayout HelpOverlayLayoutGet(int page)
     L.page_text_y = (int)(nav_y + (HELP_NAV_H - L.page_text_fs) * 0.5f);
     L.show_prev = (page > 0) ? 1 : 0;
     L.next_is_close = (page >= HELP_PAGE_COUNT - 1) ? 1 : 0;
-    L.btn_prev = (Rectangle){ L.panel.x + 16.0f, btn_y, HELP_NAV_BTN_W, HELP_NAV_BTN_H };
+    L.btn_prev = (Rectangle){ L.panel.x + (float)S(16), btn_y, HELP_NAV_BTN_W, HELP_NAV_BTN_H };
     if (L.next_is_close && TutorialFont_Ready())
-        close_w = (float)TutorialFont_Measure(TUT_BTN_CLOSE, HELP_FS_CLOSE) + 20.0f;
+        close_w = (float)TutorialFont_Measure(TUT_BTN_CLOSE, HELP_FS_CLOSE) + (float)S(20);
     if (L.next_is_close)
         L.btn_next = (Rectangle){ L.panel.x + L.panel.width - 16.0f - close_w, btn_y, close_w,
                                   HELP_NAV_BTN_H };
     else
-        L.btn_next = (Rectangle){ L.panel.x + L.panel.width - 16.0f - HELP_NAV_BTN_W, btn_y,
+        L.btn_next = (Rectangle){ L.panel.x + L.panel.width - (float)S(16) - HELP_NAV_BTN_W, btn_y,
                                   HELP_NAV_BTN_W, HELP_NAV_BTN_H };
     return L;
 }
 
 static void DrawHelpCloseBtn(Rectangle r)
 {
-    float pad = 7.0f;
+    float pad = (float)S(8);
+    float thick = (float)S(2);
 
     DrawRectangle((int)r.x, (int)r.y, (int)r.width, (int)r.height, Fade(BLACK, 0.35f));
-    DrawRectangleLinesEx(r, 1, Fade(WHITE, 0.45f));
+    DrawRectangleLinesEx(r, (float)S(2), Fade(WHITE, 0.45f));
     DrawLineEx((Vector2){ r.x + pad, r.y + pad },
-               (Vector2){ r.x + r.width - pad, r.y + r.height - pad }, 2.0f, WHITE);
+               (Vector2){ r.x + r.width - pad, r.y + r.height - pad }, thick, WHITE);
     DrawLineEx((Vector2){ r.x + r.width - pad, r.y + pad },
-               (Vector2){ r.x + pad, r.y + r.height - pad }, 2.0f, WHITE);
+               (Vector2){ r.x + pad, r.y + r.height - pad }, thick, WHITE);
 }
 
 static void DrawHelpArrowBtn(Rectangle r, int point_right)
@@ -4093,26 +4288,26 @@ static void DrawHelpPanelChrome(int page)
                       L.page_text_fs, COL_ACCENT);
 }
 
-#define HELP_RULE_BLOCK_H 158
-#define HELP_RULE_BLOCK_GAP 14
+#define HELP_RULE_BLOCK_H S(158)
+#define HELP_RULE_BLOCK_GAP S(14)
 #define HELP_RULE_BLOCK_STEP (HELP_RULE_BLOCK_H + HELP_RULE_BLOCK_GAP)
-#define HELP_RULE_ILLUST_W 128
-#define HELP_RULE_ILLUST_X0 36
+#define HELP_RULE_ILLUST_W S(128)
+#define HELP_RULE_ILLUST_X0 S(36)
 #define HELP_RULE_ILLUST_CX (HELP_RULE_ILLUST_X0 + HELP_RULE_ILLUST_W / 2)
-#define HELP_RULE_ILLUST_PAD 4
+#define HELP_RULE_ILLUST_PAD S(4)
 #define HELP_RULE_ILLUST_BODY_H (HELP_RULE_BLOCK_H - 8)
-#define HELP_RULE_TEXT_X 176
-#define HELP_RULE_TEXT_W 248
-#define HELP_ITEM_LIST_X 48
-#define HELP_ITEM_LIST_W 384
-#define HELP_ILLUST_INSET 3
+#define HELP_RULE_TEXT_X S(176)
+#define HELP_RULE_TEXT_W S(248)
+#define HELP_ITEM_LIST_X S(48)
+#define HELP_ITEM_LIST_W S(384)
+#define HELP_ILLUST_INSET S(3)
 #define HELP_ILLUST_IW (HELP_RULE_ILLUST_W - HELP_ILLUST_INSET * 2)
 #define HELP_ILLUST_IH (HELP_RULE_ILLUST_BODY_H - HELP_ILLUST_INSET * 2)
-#define HELP_P3_X 48
-#define HELP_P3_W 384
+#define HELP_P3_X S(48)
+#define HELP_P3_W S(384)
 #define HELP_P3_CELL_W (HELP_P3_W / 3)
-#define HELP_P3_CELL_ILLUST_H 92
-#define HELP_P2_TEAM_OFFSET 38
+#define HELP_P3_CELL_ILLUST_H S(92)
+#define HELP_P2_TEAM_OFFSET S(38)
 
 static int HelpIllustBoxCx(void)
 {
@@ -4143,12 +4338,12 @@ static void DrawTutorialMiniCell(int x, int y, int cs, int dark, int has_stone, 
 {
     Color cell = dark ? COL_CELL_B : COL_CELL_A;
 
-    DrawRectangle(x + 1, y + 1, cs - 2, cs - 2, cell);
+    DrawRectangle(x + S(1), y + S(1), cs - S(2), cs - S(2), cell);
     if (has_stone)
-        DrawStone(x + cs / 2, y + cs / 2, cs / 2 - 2, is_teal);
+        DrawStone(x + cs / 2, y + cs / 2, cs / 2 - S(2), is_teal);
     if (accent_ring)
         DrawRectangleLinesEx((Rectangle){ (float)x + 0.5f, (float)y + 0.5f, (float)cs - 1.0f, (float)cs - 1.0f },
-                             2.0f, COL_ACCENT);
+                             (float)S(2), COL_ACCENT);
 }
 
 static void DrawTutorialArrow(int x0, int y0, int x1, int y1, Color col, float thick)
@@ -4161,8 +4356,12 @@ static void DrawTutorialArrow(int x0, int y0, int x1, int y1, Color col, float t
     Vector2 tip;
     Vector2 left;
     Vector2 right;
-    float head = thick * 3.2f;
-    float wing = thick * 1.8f;
+    float head;
+    float wing;
+
+    thick *= (float)RENDER_SCALE;
+    head = thick * 3.2f;
+    wing = thick * 1.8f;
 
     if (len < 1.0f)
         return;
@@ -4180,20 +4379,20 @@ static void DrawTutorialArrow(int x0, int y0, int x1, int y1, Color col, float t
 static void DrawTutorialLaneRow(int x, int y, int lv, int is_teal, int hp_pct, int focus)
 {
     const float scale = 0.68f;
-    int bar_w = 40;
-    int fill_w = bar_w * hp_pct / 100;
-    int bar_y = y + 15;
+    int bar_w = S(40);
+    int fill_w = bar_w * hp_pct / S(100);
+    int bar_y = y + S(15);
 
     if (focus)
-        DrawFocusReticle(x, y, 13, 11);
+        DrawFocusReticle(x, y, S(13), S(11));
     DrawJellyScaled(x, y, lv, is_teal, 1.0f, scale, 0, JELLY_COLOR_NORMAL);
-    DrawRectangle(x - bar_w / 2, bar_y, bar_w, 4, Fade(BLACK, 0.45f));
-    DrawRectangle(x - bar_w / 2, bar_y, fill_w, 4, is_teal ? COL_TEAM_P : COL_TEAM_E);
+    DrawRectangle(x - bar_w / 2, bar_y, bar_w, S(4), Fade(BLACK, 0.45f));
+    DrawRectangle(x - bar_w / 2, bar_y, fill_w, S(4), is_teal ? COL_TEAM_P : COL_TEAM_E);
 }
 
 static void DrawTutorialCrossMark(int cx, int cy, float half, Color col)
 {
-    float thick = 2.4f;
+    float thick = (float)S(2);
 
     DrawLineEx((Vector2){ cx - half, cy - half }, (Vector2){ cx + half, cy + half }, thick, col);
     DrawLineEx((Vector2){ cx - half, cy + half }, (Vector2){ cx + half, cy - half }, thick, col);
@@ -4205,23 +4404,23 @@ static void DrawTutorialStunDots(int cx, int head_y, float alpha)
 
     for (k = 0; k < 3; k++) {
         float ang = -1.5707963f + (float)k * 2.0943951f;
-        int sx = cx + (int)(cosf(ang) * 5.0f);
-        int sy = head_y + (int)(sinf(ang) * 2.0f);
+        int sx = cx + (int)(cosf(ang) * (float)S(5));
+        int sy = head_y + (int)(sinf(ang) * (float)S(2));
 
-        DrawCircle(sx, sy, 2, Fade(COL_ACCENT, alpha));
-        DrawCircle(sx, sy, 1, Fade(WHITE, alpha * 0.85f));
+        DrawCircle(sx, sy, S(2), Fade(COL_ACCENT, alpha));
+        DrawCircle(sx, sy, S(1), Fade(WHITE, alpha * 0.85f));
     }
 }
 
 static void DrawTutorialBonusMock(int x, int y)
 {
-    const int fs_title = 12;
-    const int fs_atk = 11;
+    const int fs_title = S(12);
+    const int fs_atk = S(11);
     int x1 = x - TutorialFont_Measure(TUT_BONUS_TITLE, fs_title) / 2;
     int x2 = x - TutorialFont_Measure(TUT_BONUS_ATK, fs_atk) / 2;
 
     TutorialFont_Draw(TUT_BONUS_TITLE, x1, y, fs_title, COL_TEAM_P);
-    TutorialFont_Draw(TUT_BONUS_ATK, x2, y + 16, fs_atk, WHITE);
+    TutorialFont_Draw(TUT_BONUS_ATK, x2, y + S(16), fs_atk, WHITE);
 }
 
 static void DrawHelpRuleBlock(int y, const char *text, void (*draw_illust)(int))
@@ -4235,17 +4434,17 @@ static void DrawHelpRuleBlock(int y, const char *text, void (*draw_illust)(int))
         draw_illust(y);
         EndScissorMode();
     }
-    TutorialFont_DrawWrapped(text, HELP_RULE_TEXT_X, y + 8, HELP_RULE_TEXT_W, HELP_FS_BODY,
+    TutorialFont_DrawWrapped(text, HELP_RULE_TEXT_X, y + S(8), HELP_RULE_TEXT_W, HELP_FS_BODY,
                              HELP_FS_BODY_GAP, WHITE);
 }
 
 static void DrawTutorialIllustP1_1(int block_y)
 {
     const int cs = HELP_ILLUST_IW / 5;
-    const int content_h = cs + 10 + 22;
+    const int content_h = cs + S(10) + S(22);
     const int oy = block_y + (HELP_RULE_ILLUST_BODY_H - content_h) / 2;
     const int ox = HelpIllustBoxCx() - (5 * cs) / 2;
-    const int row2y = oy + cs + 10;
+    const int row2y = oy + cs + S(10);
     int i;
     static const int dark[5] = { 1, 0, 1, 0, 1 };
     static const int teal[5] = { 1, 0, 0, 0, 1 };
@@ -4259,35 +4458,35 @@ static void DrawTutorialIllustP1_1(int block_y)
         DrawTutorialMiniCell(cx, oy, cs, dark[i], stone[i], teal[i], accent);
         if (flip)
             DrawRectangleLinesEx((Rectangle){ (float)cx + 1.0f, (float)oy + 1.0f, (float)cs - 2.0f, (float)cs - 2.0f },
-                                 1.5f, Fade(COL_LEAF, 0.85f));
+                                 (float)S(2), Fade(COL_LEAF, 0.85f));
     }
-    DrawTutorialArrow(HelpIllustBoxCx() - 24, row2y, HelpIllustBoxCx() - 4, row2y, COL_ACCENT, 2.6f);
-    DrawJellyScaled(HelpIllustBoxCx() + 16, row2y, 3, 1, 1.0f, 0.84f, 0, JELLY_COLOR_NORMAL);
-    TutorialFont_Draw(TUT_ILLUST_LV, HelpIllustBoxCx() - 10, row2y + 16, HELP_FS_CAP, COL_ACCENT);
+    DrawTutorialArrow(HelpIllustBoxCx() - S(24), row2y, HelpIllustBoxCx() - S(4), row2y, COL_ACCENT, 2.6f);
+    DrawJellyScaled(HelpIllustBoxCx() + S(16), row2y, 3, 1, 1.0f, 0.84f, 0, JELLY_COLOR_NORMAL);
+    TutorialFont_Draw(TUT_ILLUST_LV, HelpIllustBoxCx() - S(10), row2y + S(16), HELP_FS_CAP, COL_ACCENT);
 }
 
 static void DrawTutorialIllustP1_2(int block_y)
 {
     const float dir_scale = 0.42f;
     const int lv = 2;
-    const int dh = (int)(JELLY_PX_H[lv] * dir_scale + 0.5f);
-    const int dw = (int)(JELLY_PX_W[lv] * dir_scale + 0.5f);
-    const int jelly_gap = 4;
-    const int side_margin = jelly_gap + dw / 2 + 2;
-    const int cs = (HELP_RULE_ILLUST_W - 2 * side_margin - 8) / 5;
+    const int dh = (int)(JELLY_PX_H[lv] * dir_scale * (float)RENDER_SCALE + 0.5f);
+    const int dw = (int)(JELLY_PX_W[lv] * dir_scale * (float)RENDER_SCALE + 0.5f);
+    const int jelly_gap = S(4);
+    const int side_margin = jelly_gap + dw / 2 + S(2);
+    const int cs = (HELP_RULE_ILLUST_W - 2 * side_margin - S(8)) / 5;
     const int board_h = 5 * cs;
     int ox = -2 * cs - cs / 2;
     int oy = -2 * cs - cs / 2;
     int cx = 0;
     int cy = 0;
-    int up_y = oy - jelly_gap - 10;
-    int down_y = oy + board_h + jelly_gap + dh - 10;
+    int up_y = oy - jelly_gap - S(10);
+    int down_y = oy + board_h + jelly_gap + dh - S(10);
     int lx = ox - jelly_gap - dw / 2;
     int rx = ox + board_h + jelly_gap + dw / 2;
     int left = ox;
-    int top = up_y - dh + 10;
+    int top = up_y - dh + S(10);
     int right = ox + board_h;
-    int bottom = down_y + 10;
+    int bottom = down_y + S(10);
     int dx, dy;
     static const struct {
         int r, c, accent, flip, is_teal;
@@ -4304,7 +4503,7 @@ static void DrawTutorialIllustP1_2(int block_y)
     };
     int i;
 
-    HelpIllustBboxExpand(&left, &top, &right, &bottom, lx - dw / 2, cy - dh + 10, rx + dw / 2, cy + 10);
+    HelpIllustBboxExpand(&left, &top, &right, &bottom, lx - dw / 2, cy - dh + S(10), rx + dw / 2, cy + S(10));
     HelpIllustCenterDelta(block_y, left, top, right, bottom, &dx, &dy);
     cx += dx;
     cy += dy;
@@ -4323,13 +4522,13 @@ static void DrawTutorialIllustP1_2(int block_y)
         DrawTutorialMiniCell(x, yy, cs, dark, 1, cells[i].is_teal, cells[i].accent);
         if (cells[i].flip)
             DrawRectangleLinesEx((Rectangle){ (float)x + 1.0f, (float)yy + 1.0f, (float)cs - 2.0f, (float)cs - 2.0f },
-                                 1.2f, Fade(COL_LEAF, 0.55f));
+                                 (float)S(2), Fade(COL_LEAF, 0.55f));
     }
 
-    DrawTutorialArrow(cx, cy, cx, up_y + 2, COL_ACCENT, 2.0f);
-    DrawTutorialArrow(cx, cy, cx, down_y - 2, COL_ACCENT, 2.0f);
-    DrawTutorialArrow(cx, cy, lx + 2, cy, COL_ACCENT, 2.0f);
-    DrawTutorialArrow(cx, cy, rx - 2, cy, COL_ACCENT, 2.0f);
+    DrawTutorialArrow(cx, cy, cx, up_y + S(2), COL_ACCENT, 2.0f);
+    DrawTutorialArrow(cx, cy, cx, down_y - S(2), COL_ACCENT, 2.0f);
+    DrawTutorialArrow(cx, cy, lx + S(2), cy, COL_ACCENT, 2.0f);
+    DrawTutorialArrow(cx, cy, rx - S(2), cy, COL_ACCENT, 2.0f);
     DrawJellyScaled(cx, up_y, lv, 1, 1.0f, dir_scale, 0, JELLY_COLOR_NORMAL);
     DrawJellyScaled(cx, down_y, lv, 1, 1.0f, dir_scale, 0, JELLY_COLOR_NORMAL);
     DrawJellyScaled(lx, cy, lv, 1, 1.0f, dir_scale, 0, JELLY_COLOR_NORMAL);
@@ -4341,11 +4540,11 @@ static void DrawTutorialIllustP1_3(int block_y)
     const float max_scale = 0.88f;
     const float scales[3] = { 0.78f, 0.82f, max_scale };
     const int levels[3] = { 2, 3, 5 };
-    const int jx[3] = { -50, -10, 34 };
-    const int sym_fs = 16;
+    const int jx[3] = { -S(50), -S(10), S(34) };
+    const int sym_fs = S(16);
     int foot_cy = 0;
     int cx = 0;
-    int sym_y = foot_cy - (int)(JELLY_PX_H[5] * max_scale * 0.5f + 0.5f) + 5 - sym_fs / 2 + 8;
+    int sym_y = foot_cy - (int)(JELLY_PX_H[5] * max_scale * 0.5f + 0.5f) + S(5) - sym_fs / 2 + S(8);
     int cap_w = TutorialFont_Measure(TUT_CAP_MERGE, HELP_FS_CAP);
     int left = 9999;
     int top = 9999;
@@ -4356,31 +4555,31 @@ static void DrawTutorialIllustP1_3(int block_y)
 
     for (i = 0; i < 3; i++) {
         int jcx = cx + jx[i];
-        int dh = (int)(JELLY_PX_H[levels[i]] * scales[i] + 0.5f);
-        int hw = (int)(JELLY_PX_W[levels[i]] * scales[i] + 0.5f) / 2;
+        int dh = (int)(JELLY_PX_H[levels[i]] * scales[i] * (float)RENDER_SCALE + 0.5f);
+        int hw = (int)(JELLY_PX_W[levels[i]] * scales[i] * (float)RENDER_SCALE + 0.5f) / 2;
 
         HelpIllustBboxExpand(&left, &top, &right, &bottom,
-                             jcx - hw, foot_cy - dh + 10, jcx + hw, foot_cy + 10);
+                             jcx - hw, foot_cy - dh + S(10), jcx + hw, foot_cy + S(10));
     }
     HelpIllustBboxExpand(&left, &top, &right, &bottom,
-                         cx - 30 - MeasureText("+", sym_fs) / 2, sym_y,
-                         cx - 30 + MeasureText("+", sym_fs) / 2, sym_y + sym_fs);
+                         cx - S(30) - MeasureText("+", sym_fs) / 2, sym_y,
+                         cx - S(30) + MeasureText("+", sym_fs) / 2, sym_y + sym_fs);
     HelpIllustBboxExpand(&left, &top, &right, &bottom,
-                         cx + 12 - MeasureText("=", sym_fs) / 2, sym_y,
-                         cx + 12 + MeasureText("=", sym_fs) / 2, sym_y + sym_fs);
+                         cx + S(12) - MeasureText("=", sym_fs) / 2, sym_y,
+                         cx + S(12) + MeasureText("=", sym_fs) / 2, sym_y + sym_fs);
     HelpIllustCenterDelta(block_y, left, top, right, bottom, &dx, &dy);
 
     cx += dx;
     foot_cy += dy;
     sym_y += dy;
 
-    DrawJellyScaled(cx - 50, foot_cy, 2, 1, 1.0f, scales[0], 0, JELLY_COLOR_NORMAL);
-    DrawText("+", cx - 30 - MeasureText("+", sym_fs) / 2, sym_y, sym_fs, COL_ACCENT);
-    DrawJellyScaled(cx - 10, foot_cy, 3, 1, 1.0f, scales[1], 0, JELLY_COLOR_NORMAL);
-    DrawText("=", cx + 12 - MeasureText("=", sym_fs) / 2, sym_y, sym_fs, COL_ACCENT);
-    DrawJellyScaled(cx + 34, foot_cy, 5, 1, 1.0f, scales[2], 0, JELLY_COLOR_NORMAL);
+    DrawJellyScaled(cx - S(50), foot_cy, 2, 1, 1.0f, scales[0], 0, JELLY_COLOR_NORMAL);
+    DrawText("+", cx - S(30) - MeasureText("+", sym_fs) / 2, sym_y, sym_fs, COL_ACCENT);
+    DrawJellyScaled(cx - S(10), foot_cy, 3, 1, 1.0f, scales[1], 0, JELLY_COLOR_NORMAL);
+    DrawText("=", cx + S(12) - MeasureText("=", sym_fs) / 2, sym_y, sym_fs, COL_ACCENT);
+    DrawJellyScaled(cx + S(34), foot_cy, 5, 1, 1.0f, scales[2], 0, JELLY_COLOR_NORMAL);
     TutorialFont_Draw(TUT_CAP_MERGE, HelpIllustBoxCx() - cap_w / 2,
-                      block_y + HELP_RULE_ILLUST_BODY_H - 18, HELP_FS_CAP, COL_ACCENT);
+                      block_y + HELP_RULE_ILLUST_BODY_H - S(18), HELP_FS_CAP, COL_ACCENT);
 }
 
 static void DrawTutorialIllustP2_1(int block_y)
@@ -4390,15 +4589,15 @@ static void DrawTutorialIllustP2_1(int block_y)
     int lx = mid_x - HELP_P2_TEAM_OFFSET;
     int rx = mid_x + HELP_P2_TEAM_OFFSET;
 
-    DrawTutorialLaneRow(lx, cy - 10, 2, 1, 90, 0);
-    DrawTutorialLaneRow(lx, cy + 10, 1, 1, 100, 0);
+    DrawTutorialLaneRow(lx, cy - S(16), 2, 1, 90, 0);
+    DrawTutorialLaneRow(lx, cy + S(16), 1, 1, 100, 0);
     TutorialFont_Draw(TUT_ILLUST_VS, mid_x - TutorialFont_Measure(TUT_ILLUST_VS, HELP_FS_CAP) / 2,
-                      cy - 4, HELP_FS_CAP, COL_ACCENT);
-    DrawTutorialLaneRow(rx, cy - 10, 2, 0, 70, 0);
-    DrawTutorialLaneRow(rx, cy + 10, 1, 0, 55, 0);
-    DrawTutorialArrow(mid_x, cy + 10, mid_x, cy + 22, COL_ACCENT, 2.2f);
+                      cy - S(4), HELP_FS_CAP, COL_ACCENT);
+    DrawTutorialLaneRow(rx, cy - S(16), 2, 0, 70, 0);
+    DrawTutorialLaneRow(rx, cy + S(16), 1, 0, 55, 0);
+    DrawTutorialArrow(mid_x, cy + S(16), mid_x, cy + S(30), COL_ACCENT, 2.2f);
     TutorialFont_Draw(TUT_ILLUST_ATK, mid_x - TutorialFont_Measure(TUT_ILLUST_ATK, HELP_FS_CAP) / 2,
-                      cy + 24, HELP_FS_CAP, COL_ACCENT);
+                      cy + S(32), HELP_FS_CAP, COL_ACCENT);
 }
 
 static void DrawTutorialIllustP2_2(int block_y)
@@ -4409,32 +4608,32 @@ static void DrawTutorialIllustP2_2(int block_y)
     int rx = mid_x + HELP_P2_TEAM_OFFSET;
     int cap_x = mid_x - TutorialFont_Measure(TUT_CAP_FOCUS, HELP_FS_CAP) / 2;
 
-    DrawTutorialLaneRow(lx, cy - 12, 2, 0, 35, 0);
-    DrawTutorialLaneRow(lx, cy + 12, 3, 0, 80, 0);
+    DrawTutorialLaneRow(lx, cy - S(18), 2, 0, 35, 0);
+    DrawTutorialLaneRow(lx, cy + S(18), 3, 0, 80, 0);
     DrawTutorialLaneRow(rx, cy, 2, 0, 25, 1);
-    TutorialFont_Draw(TUT_CAP_FOCUS, cap_x, block_y + HELP_RULE_ILLUST_BODY_H - 18, HELP_FS_CAP, COL_ACCENT);
+    TutorialFont_Draw(TUT_CAP_FOCUS, cap_x, block_y + HELP_RULE_ILLUST_BODY_H - S(18), HELP_FS_CAP, COL_ACCENT);
 }
 
 static void DrawTutorialIllustP2_3(int block_y)
 {
     const float dead_scale = 0.58f;
     int cx = HelpIllustBoxCx();
-    int foot_cy = HelpIllustBoxCy(block_y) + 8;
-    int ally_x = cx - 34;
-    int dead_x = cx + 22;
-    int dead_dh = (int)(JELLY_PX_H[2] * dead_scale + 0.5f);
-    int mark_cy = foot_cy - dead_dh / 2 + 5;
+    int foot_cy = HelpIllustBoxCy(block_y) + S(8);
+    int ally_x = cx - S(34);
+    int dead_x = cx + S(22);
+    int dead_dh = (int)(JELLY_PX_H[2] * dead_scale * (float)RENDER_SCALE + 0.5f);
+    int mark_cy = foot_cy - dead_dh / 2 + S(5);
 
-    DrawTutorialBonusMock(cx, block_y + 8);
+    DrawTutorialBonusMock(cx, block_y + S(8));
     DrawJellyScaled(ally_x, foot_cy, 3, 1, 1.0f, 0.82f, 0, JELLY_COLOR_NORMAL);
     DrawJellyScaled(dead_x, foot_cy, 2, 0, 0.52f, dead_scale, 0, JELLY_COLOR_NORMAL);
-    DrawTutorialCrossMark(dead_x, mark_cy, 8.0f, Fade(COL_TEAM_E, 0.9f));
+    DrawTutorialCrossMark(dead_x, mark_cy, (float)S(8), Fade(COL_TEAM_E, 0.9f));
 }
 
 static void DrawTutorialMiniHpBar(int cx, int cy, int hp, int max_hp, int poisoned, int shield, float alpha)
 {
-    int bar_w = 38;
-    int bar_h = 4;
+    int bar_w = S(38);
+    int bar_h = S(4);
     int bar_x = cx - bar_w / 2;
     int fill_w;
     float ratio;
@@ -4454,18 +4653,18 @@ static void DrawTutorialMiniHpBar(int cx, int cy, int hp, int max_hp, int poison
         if (poison_hp > hp)
             poison_hp = hp;
         pw = (int)((float)bar_w * ((float)poison_hp / (float)max_hp) + 0.5f);
-        if (pw < 2)
-            pw = 2;
+        if (pw < S(2))
+            pw = S(2);
         if (pw > fill_w)
             pw = fill_w;
         DrawRectangle(bar_x + fill_w - pw, cy, pw, bar_h, Fade(COL_POISON_TX, alpha));
     }
-    DrawRectangleLinesEx((Rectangle){ (float)bar_x, (float)cy, (float)bar_w, (float)bar_h }, 1.0f,
+    DrawRectangleLinesEx((Rectangle){ (float)bar_x, (float)cy, (float)bar_w, (float)bar_h }, (float)S(1),
                          Fade(WHITE, 0.45f * alpha));
     if (shield > 0) {
         char sh[8];
         sprintf(sh, "%d", shield);
-        DrawText(sh, cx - MeasureText(sh, 8) / 2, cy + 5, 8,
+        DrawText(sh, cx - MeasureText(sh, S(8)) / 2, cy + S(5), S(8),
                  Fade((Color){ 120, 200, 255, 255 }, alpha));
     }
 }
@@ -4475,8 +4674,8 @@ static void DrawTutorialMiniShieldBubble(int cx, int cy, float alpha)
     Color fill = Fade((Color){ 170, 225, 255, 255 }, 0.34f * alpha);
     Color ring = Fade((Color){ 100, 195, 255, 255 }, 0.48f * alpha);
 
-    DrawEllipse(cx, cy - 2, 18, 13, fill);
-    DrawEllipseLines(cx, cy - 2, 19, 14, ring);
+    DrawEllipse(cx, cy - S(2), S(18), S(13), fill);
+    DrawEllipseLines(cx, cy - S(2), S(19), S(14), ring);
 }
 
 static void DrawTutorialP3CellFrame(int x, int y, int w, int h)
@@ -4488,45 +4687,48 @@ static void DrawTutorialP3CellFrame(int x, int y, int w, int h)
 static void DrawTutorialP3CellPoison(int x, int y, int w, int h)
 {
     int cx = x + w / 2;
-    int cy = y + h / 2 + 2;
+    int cy = y + h / 2 + S(2);
 
     DrawJellyScaled(cx, cy, 2, 1, 1.0f, 0.58f, 0, JELLY_COLOR_POISON);
-    DrawTutorialMiniHpBar(cx, cy + 14, 12, 16, 1, 0, 1.0f);
+    DrawTutorialMiniHpBar(cx, cy + S(14), S(12), S(16), 1, 0, 1.0f);
 }
 
 static void DrawTutorialP3CellStun(int x, int y, int w, int h)
 {
-    int cy = y + h / 2 + 2;
+    const float jelly_scale = 0.54f;
+    int cy = y + h / 2 + S(2);
     int lx = x + w / 4;
     int rx = x + w * 3 / 4;
+    int jdh = (int)(JELLY_PX_H[2] * jelly_scale * (float)RENDER_SCALE + 0.5f);
+    int stun_head_y = cy - jdh - S(12);
 
-    DrawJellyScaled(lx, cy, 2, 1, 1.0f, 0.54f, 0, JELLY_COLOR_NORMAL);
-    DrawItemPictogram(ITEM_STUN, lx, cy - 16, 0.72f, 1.0f);
-    DrawTutorialArrow(lx + 16, cy, rx - 16, cy, COL_ACCENT, 2.0f);
-    DrawJellyScaled(rx, cy, 2, 0, 1.0f, 0.54f, 1, JELLY_COLOR_NORMAL);
-    DrawTutorialStunDots(rx, cy - (int)(JELLY_PX_H[2] * 0.54f + 0.5f) + 6, 1.0f);
+    DrawJellyScaled(lx, cy, 2, 1, 1.0f, jelly_scale, 0, JELLY_COLOR_NORMAL);
+    DrawItemPictogram(ITEM_STUN, lx, cy - S(16), 0.72f, 1.0f);
+    DrawTutorialArrow(lx + S(16), cy, rx - S(16), cy, COL_ACCENT, 2.0f);
+    DrawJellyScaled(rx, cy, 2, 0, 1.0f, jelly_scale, 1, JELLY_COLOR_NORMAL);
+    DrawTutorialStunDots(rx, stun_head_y, 1.0f);
 }
 
 static void DrawTutorialP3CellShield(int x, int y, int w, int h)
 {
     int cx = x + w / 2;
-    int cy = y + h / 2 + 2;
+    int cy = y + h / 2 + S(2);
 
     DrawTutorialMiniShieldBubble(cx, cy, 0.85f);
     DrawJellyScaled(cx, cy, 2, 1, 1.0f, 0.58f, 0, JELLY_COLOR_NORMAL);
-    DrawTutorialMiniHpBar(cx, cy + 14, 14, 18, 0, 20, 1.0f);
+    DrawTutorialMiniHpBar(cx, cy + S(14), S(14), S(18), 0, 20, 1.0f);
 }
 
 static void DrawHelpItemRow(int x, int y, int text_w, ItemId type, const char *label)
 {
-    DrawItemPictogram(type, x, y + 6, 0.96f, 1.0f);
-    TutorialFont_DrawWrapped(label, x + 24, y, text_w, HELP_FS_ITEM, HELP_FS_ITEM_GAP, WHITE);
+    DrawItemPictogram(type, x, y + S(6), 0.96f, 1.0f);
+    TutorialFont_DrawWrapped(label, x + S(24), y, text_w, HELP_FS_ITEM, HELP_FS_ITEM_GAP, WHITE);
 }
 
 static void DrawHelpItemList(int y)
 {
     const int x = HELP_ITEM_LIST_X;
-    const int text_w = HELP_ITEM_LIST_W - 22;
+    const int text_w = HELP_ITEM_LIST_W - S(22);
     const int row_h = HELP_FS_ITEM_ROW;
 
     DrawHelpItemRow(x, y, text_w, ITEM_POISON, TUT_ITEM0);
@@ -4540,9 +4742,9 @@ static void DrawHelpItemList(int y)
 
 static void DrawHelpPage0(void)
 {
-    int y0 = UI_TOPBAR_H + 42;
+    int y0 = UI_TOPBAR_H + S(42);
 
-    TutorialFont_Draw(TUT_TITLE1, 48, UI_TOPBAR_H + 14, HELP_FS_TITLE, COL_ACCENT);
+    TutorialFont_Draw(TUT_TITLE1, S(48), UI_TOPBAR_H + S(14), HELP_FS_TITLE, COL_ACCENT);
     DrawHelpRuleBlock(y0, TUT_P1_1, DrawTutorialIllustP1_1);
     DrawHelpRuleBlock(y0 + HELP_RULE_BLOCK_STEP, TUT_P1_2, DrawTutorialIllustP1_2);
     DrawHelpRuleBlock(y0 + HELP_RULE_BLOCK_STEP * 2, TUT_P1_3, DrawTutorialIllustP1_3);
@@ -4550,9 +4752,9 @@ static void DrawHelpPage0(void)
 
 static void DrawHelpPage1(void)
 {
-    int y0 = UI_TOPBAR_H + 42;
+    int y0 = UI_TOPBAR_H + S(42);
 
-    TutorialFont_Draw(TUT_TITLE2, 48, UI_TOPBAR_H + 14, HELP_FS_TITLE, COL_ACCENT);
+    TutorialFont_Draw(TUT_TITLE2, S(48), UI_TOPBAR_H + S(14), HELP_FS_TITLE, COL_ACCENT);
     DrawHelpRuleBlock(y0, TUT_P2_1, DrawTutorialIllustP2_1);
     DrawHelpRuleBlock(y0 + HELP_RULE_BLOCK_STEP, TUT_P2_2, DrawTutorialIllustP2_2);
     DrawHelpRuleBlock(y0 + HELP_RULE_BLOCK_STEP * 2, TUT_P2_3, DrawTutorialIllustP2_3);
@@ -4560,16 +4762,16 @@ static void DrawHelpPage1(void)
 
 static void DrawHelpPage2(void)
 {
-    int y0 = UI_TOPBAR_H + 42;
+    int y0 = UI_TOPBAR_H + S(42);
     int intro_lines;
     int grid_y;
     int list_y;
     int i;
 
-    TutorialFont_Draw(TUT_TITLE3, HELP_P3_X, UI_TOPBAR_H + 14, HELP_FS_TITLE, COL_ACCENT);
+    TutorialFont_Draw(TUT_TITLE3, HELP_P3_X, UI_TOPBAR_H + S(14), HELP_FS_TITLE, COL_ACCENT);
     intro_lines = TutorialFont_DrawWrapped(TUT_P3_INTRO, HELP_P3_X, y0, HELP_P3_W, HELP_FS_BODY,
                                            HELP_FS_BODY_GAP, WHITE);
-    grid_y = y0 + intro_lines * (HELP_FS_BODY + HELP_FS_BODY_GAP) + 8;
+    grid_y = y0 + intro_lines * (HELP_FS_BODY + HELP_FS_BODY_GAP) + S(8);
 
     for (i = 0; i < 3; i++) {
         int cx = HELP_P3_X + i * HELP_P3_CELL_W;
@@ -4585,7 +4787,7 @@ static void DrawHelpPage2(void)
         EndScissorMode();
     }
 
-    list_y = grid_y + HELP_P3_CELL_ILLUST_H + 8;
+    list_y = grid_y + HELP_P3_CELL_ILLUST_H + S(8);
     DrawHelpItemList(list_y);
 }
 
@@ -4647,32 +4849,32 @@ static TitleSetupLayout TitleSetupLayoutGet(void)
 {
     TitleSetupLayout L;
     int zone_y = UI_TOPBAR_H + UI_BATTLE_H + UI_TOOLBAR_H;
-    const int setup_drop = 34;
+    const int setup_drop = S(34);
 
-    L.stone_y = zone_y + 36 + setup_drop;
-    L.teal_x = 130;
-    L.pink_x = 350;
-    L.stone_r = 38;
-    L.diff_y = zone_y + 118 + setup_drop;
-    L.diff_w = 120;
-    L.diff_h = 36;
-    L.easy_x = 100;
-    L.hard_x = 260;
-    L.start_x = SCREEN_W / 2 - 70;
-    L.start_y = zone_y + 188 + setup_drop;
-    L.start_w = 140;
-    L.start_h = 40;
+    L.stone_y = zone_y + S(36) + setup_drop;
+    L.teal_x = S(130);
+    L.pink_x = S(350);
+    L.stone_r = S(38);
+    L.diff_y = zone_y + S(118) + setup_drop;
+    L.diff_w = S(120);
+    L.diff_h = S(36);
+    L.easy_x = S(100);
+    L.hard_x = S(260);
+    L.start_x = SCREEN_W / 2 - S(70);
+    L.start_y = zone_y + S(188) + setup_drop;
+    L.start_w = S(140);
+    L.start_h = S(40);
     return L;
 }
 
 static Rectangle TitleMuteRect(void)
 {
-    return (Rectangle){ (float)(SCREEN_W - 52), (float)ToolbarBtnY(), 40.0f, 32.0f };
+    return (Rectangle){ (float)(SCREEN_W - S(52)), (float)ToolbarBtnY(), (float)S(40), (float)S(32) };
 }
 
 static Rectangle TitleHelpRect(void)
 {
-    return (Rectangle){ (float)(SCREEN_W - 96), (float)ToolbarBtnY(), 40.0f, 32.0f };
+    return (Rectangle){ (float)(SCREEN_W - S(96)), (float)ToolbarBtnY(), (float)S(40), (float)S(32) };
 }
 
 static void ToggleGameMute(Game *g)
@@ -4688,10 +4890,10 @@ static void ToggleGameMute(Game *g)
 static void DrawTitleToolbarHints(const Game *g)
 {
     const char *msg = "Choose your Color and Difficulty";
-    int ty = UI_TOPBAR_H + UI_BATTLE_H + (UI_TOOLBAR_H - 14) / 2;
+    int ty = UI_TOPBAR_H + UI_BATTLE_H + (UI_TOOLBAR_H - S(14)) / 2;
     Rectangle mute_r = TitleMuteRect();
 
-    DrawText(msg, SCREEN_W / 2 - MeasureText(msg, 14) / 2, ty, 14, Fade(COL_ACCENT, 0.92f));
+    DrawText(msg, SCREEN_W / 2 - MeasureText(msg, S(14)) / 2, ty, S(14), Fade(COL_ACCENT, 0.92f));
     {
         Rectangle help_r = TitleHelpRect();
         DrawToolbarBtn((int)help_r.x, ToolbarBtnY(), (int)help_r.width, "?", 1, 1);
@@ -4703,34 +4905,41 @@ static void DrawTitleToolbarHints(const Game *g)
 static void DrawTitleBattleHero(const Game *g)
 {
     static const struct { int x, lv, teal, flip, phase, freq; } jellies[] = {
-        {  36, 2, 1, 0, 0.0f, 5.4f },
-        {  76, 4, 1, 0, 1.0f, 5.9f },
-        { 116, 6, 1, 0, 2.1f, 6.3f },
-        { 156, 4, 1, 0, 3.2f, 5.6f },
-        { 196, 2, 1, 0, 4.3f, 6.1f },
-        { 284, 2, 0, 1, 0.7f, 5.7f },
-        { 324, 4, 0, 1, 1.8f, 6.0f },
-        { 364, 6, 0, 1, 2.9f, 5.5f },
-        { 404, 4, 0, 1, 4.0f, 6.2f },
-        { 444, 2, 0, 1, 5.1f, 5.8f },
+        {  S(36), 2, 1, 0, 0.0f, 5.4f },
+        {  S(76), 4, 1, 0, 1.0f, 5.9f },
+        { S(116), 6, 1, 0, 2.1f, 6.3f },
+        { S(156), 4, 1, 0, 3.2f, 5.6f },
+        { S(196), 2, 1, 0, 4.3f, 6.1f },
+        { S(284), 2, 0, 1, 0.7f, 5.7f },
+        { S(324), 4, 0, 1, 1.8f, 6.0f },
+        { S(364), 6, 0, 1, 2.9f, 5.5f },
+        { S(404), 4, 0, 1, 4.0f, 6.2f },
+        { S(444), 2, 0, 1, 5.1f, 5.8f },
     };
     const char *title = "JELLY REVERSI";
-    int title_w = MeasureText(title, 46);
-    int jelly_y = UI_TOPBAR_H + 176;
+    int title_w = MeasureText(title, S(46));
+    int jelly_y = UI_TOPBAR_H + S(176);
     float now = (float)GetTime();
     int player_teal = g->player_is_teal;
     int i;
 
-    DrawText(title, SCREEN_W / 2 - title_w / 2, UI_TOPBAR_H + 18, 46, COL_ACCENT);
+    DrawText(title, SCREEN_W / 2 - title_w / 2, UI_TOPBAR_H + S(18), S(46), COL_ACCENT);
     for (i = 0; i < (int)(sizeof(jellies) / sizeof(jellies[0])); i++) {
         int oy = 0;
         if (jellies[i].teal == player_teal) {
             float bob = fabsf(sinf(now * jellies[i].freq + jellies[i].phase));
-            oy = -(int)(bob * 14.0f);
+            oy = -(int)(bob * (float)S(14));
         }
         DrawJellyScaled(jellies[i].x, jelly_y + oy, jellies[i].lv, jellies[i].teal, 1.0f, 1.0f,
                         jellies[i].flip, JELLY_COLOR_NORMAL);
     }
+}
+
+static void DrawSelectionRing(int cx, int cy, int stone_r)
+{
+    DrawRing((Vector2){ (float)cx, (float)cy },
+             (float)(stone_r + S(6)), (float)(stone_r + S(10)),
+             0.0f, 360.0f, 64, COL_ACCENT);
 }
 
 static void DrawTitleSetupMenu(const Game *g)
@@ -4739,37 +4948,35 @@ static void DrawTitleSetupMenu(const Game *g)
     int easy_on = (g->difficulty == DIFF_EASY);
     int hard_on = (g->difficulty == DIFF_HARD);
 
-    DrawStone(L.teal_x, L.stone_y, 34, 1);
-    DrawStone(L.pink_x, L.stone_y, 34, 0);
+    DrawStone(L.teal_x, L.stone_y, S(34), 1);
+    DrawStone(L.pink_x, L.stone_y, S(34), 0);
     if (g->player_is_teal) {
-        DrawCircleLines(L.teal_x, L.stone_y, 44, COL_ACCENT);
-        DrawCircleLines(L.teal_x, L.stone_y, 46, COL_ACCENT);
-        DrawText("YOU", L.teal_x - MeasureText("YOU", 16) / 2, L.stone_y + 52, 16, COL_ACCENT);
-        DrawText("AI", L.pink_x - MeasureText("AI", 16) / 2, L.stone_y + 52, 16, Fade(WHITE, 0.7f));
+        DrawSelectionRing(L.teal_x, L.stone_y, S(34));
+        DrawText("YOU", L.teal_x - MeasureText("YOU", S(16)) / 2, L.stone_y + S(52), S(16), COL_ACCENT);
+        DrawText("AI", L.pink_x - MeasureText("AI", S(16)) / 2, L.stone_y + S(52), S(16), Fade(WHITE, 0.7f));
     } else {
-        DrawCircleLines(L.pink_x, L.stone_y, 44, COL_ACCENT);
-        DrawCircleLines(L.pink_x, L.stone_y, 46, COL_ACCENT);
-        DrawText("AI", L.teal_x - MeasureText("AI", 16) / 2, L.stone_y + 52, 16, Fade(WHITE, 0.7f));
-        DrawText("YOU", L.pink_x - MeasureText("YOU", 16) / 2, L.stone_y + 52, 16, COL_ACCENT);
+        DrawSelectionRing(L.pink_x, L.stone_y, S(34));
+        DrawText("AI", L.teal_x - MeasureText("AI", S(16)) / 2, L.stone_y + S(52), S(16), Fade(WHITE, 0.7f));
+        DrawText("YOU", L.pink_x - MeasureText("YOU", S(16)) / 2, L.stone_y + S(52), S(16), COL_ACCENT);
     }
 
     DrawRectangle(L.easy_x, L.diff_y, L.diff_w, L.diff_h,
                   easy_on ? COL_TITLE_DIFF_ON : COL_TITLE_DIFF_OFF);
     DrawRectangleLinesEx((Rectangle){ (float)L.easy_x, (float)L.diff_y, (float)L.diff_w, (float)L.diff_h },
-                         2, easy_on ? COL_TITLE_DIFF_EDGE : Fade(COL_TITLE_DIFF_EDGE, 0.55f));
-    DrawText("EASY", L.easy_x + (L.diff_w - MeasureText("EASY", 18)) / 2, L.diff_y + 9, 18,
-             easy_on ? (Color){ 170, 220, 175, 255 } : Fade(WHITE, 0.75f));
+                         2, easy_on ? COL_TITLE_DIFF_EDGE_ON : Fade(COL_TITLE_DIFF_EDGE, 0.55f));
+    DrawText("EASY", L.easy_x + (L.diff_w - MeasureText("EASY", S(18))) / 2, L.diff_y + S(9), S(18),
+             easy_on ? DifficultyTextColor(DIFF_EASY) : Fade(WHITE, 0.75f));
     DrawRectangle(L.hard_x, L.diff_y, L.diff_w, L.diff_h,
                   hard_on ? COL_TITLE_DIFF_ON : COL_TITLE_DIFF_OFF);
     DrawRectangleLinesEx((Rectangle){ (float)L.hard_x, (float)L.diff_y, (float)L.diff_w, (float)L.diff_h },
-                         2, hard_on ? COL_TITLE_DIFF_EDGE : Fade(COL_TITLE_DIFF_EDGE, 0.55f));
-    DrawText("HARD", L.hard_x + (L.diff_w - MeasureText("HARD", 18)) / 2, L.diff_y + 9, 18,
-             hard_on ? (Color){ 170, 220, 175, 255 } : Fade(WHITE, 0.75f));
+                         2, hard_on ? COL_TITLE_DIFF_EDGE_ON : Fade(COL_TITLE_DIFF_EDGE, 0.55f));
+    DrawText("HARD", L.hard_x + (L.diff_w - MeasureText("HARD", S(18))) / 2, L.diff_y + S(9), S(18),
+             hard_on ? DifficultyTextColor(DIFF_HARD) : Fade(WHITE, 0.75f));
 
     DrawRectangle(L.start_x, L.start_y, L.start_w, L.start_h, COL_TITLE_START);
     DrawRectangleLinesEx((Rectangle){ (float)L.start_x, (float)L.start_y, (float)L.start_w, (float)L.start_h },
                          2, COL_TITLE_START_EDGE);
-    DrawText("START", L.start_x + (L.start_w - MeasureText("START", 20)) / 2, L.start_y + 10, 20,
+    DrawText("START", L.start_x + (L.start_w - MeasureText("START", S(20))) / 2, L.start_y + S(10), S(20),
              (Color){ 40, 28, 8, 255 });
 }
 
@@ -4822,7 +5029,7 @@ static void TryResidualSkipInput(Game *g, Vector2 m)
 
 static void ResultBtnRects(Rectangle *main_btn, Rectangle *restart_btn)
 {
-    const int main_w = 120, restart_w = 120, h = 40, gap = 16;
+    const int main_w = S(120), restart_w = S(120), h = S(40), gap = S(16);
     const int y = 440;
     int total = main_w + gap + restart_w;
     int main_x = SCREEN_W / 2 - total / 2;
@@ -4833,7 +5040,7 @@ static void ResultBtnRects(Rectangle *main_btn, Rectangle *restart_btn)
 
 static void DrawMenuBtn(Rectangle r, const char *label)
 {
-    int fs = 16;
+    int fs = S(16);
     int tw = MeasureText(label, fs);
 
     DrawRectangle((int)r.x, (int)r.y, (int)r.width, (int)r.height, (Color){ 40, 90, 55, 255 });
@@ -4882,30 +5089,30 @@ static void DrawToolbarBtn(int x, int y, int w, const char *label, int enabled, 
         edge = COL_LEAF;
         text = COL_ACCENT;
     }
-    DrawRectangle(x, y, w, 32, fill);
-    DrawRectangleLinesEx((Rectangle){ (float)x, (float)y, (float)w, 32 }, 2, edge);
+    DrawRectangle(x, y, w, S(32), fill);
+    DrawRectangleLinesEx((Rectangle){ (float)x, (float)y, (float)w, S(32) }, 2, edge);
     if (label && label[0])
-        DrawText(label, x + (w - MeasureText(label, 14)) / 2, y + 9, 14, text);
+        DrawText(label, x + (w - MeasureText(label, S(14))) / 2, y + S(9), S(14), text);
 }
 
 static void DrawBoardFrame(int ox, int oy)
 {
-    int frame = 14;
+    int frame = S(14);
     int x = ox - frame;
     int y = oy - frame;
     int w = BOARD_PX + frame * 2;
     int h = BOARD_PX + frame * 2;
     Color rim = (Color){ 28, 70, 45, 255 };
 
-    DrawRectangle(x + 3, y + 4, w, h, Fade(BLACK, 0.35f));
+    DrawRectangle(x + S(3), y + S(4), w, h, Fade(BLACK, 0.35f));
     DrawRectangle(x, y, w, h, COL_WOOD_DK);
-    DrawRectangle(x + 3, y + 3, w - 6, h - 6, COL_WOOD);
+    DrawRectangle(x + S(3), y + S(3), w - S(6), h - S(6), COL_WOOD);
     DrawRectangle(ox - 2, oy - 2, BOARD_PX + 4, BOARD_PX + 4, rim);
-    DrawLeaf(x + 8, y + 8, -40, COL_LEAF);
-    DrawLeaf(x + 18, y + 4, 10, COL_LEAF_DK);
-    DrawLeaf(x + w - 10, y + 10, 200, COL_LEAF);
-    DrawLeaf(x + 10, y + h - 8, 80, COL_LEAF);
-    DrawLeaf(x + w - 14, y + h - 10, 140, COL_LEAF_DK);
+    DrawLeaf(x + S(8), y + S(8), S(-40), COL_LEAF);
+    DrawLeaf(x + S(18), y + 4, S(10), COL_LEAF_DK);
+    DrawLeaf(x + w - S(10), y + S(10), S(200), COL_LEAF);
+    DrawLeaf(x + S(10), y + h - S(8), S(80), COL_LEAF);
+    DrawLeaf(x + w - S(14), y + h - S(10), S(140), COL_LEAF_DK);
 }
 
 static void DrawBoard(Game *g)
@@ -4925,14 +5132,14 @@ static void DrawBoard(Game *g)
             int y = oy + r * cs;
             int cx = x + cs / 2;
             int cy = y + cs / 2;
-            int rad = cs / 2 - 5;
+            int rad = cs / 2 - S(5);
             Color cell = ((r + c) & 1) ? COL_CELL_A : COL_CELL_B;
             FlipAnim *fa;
             DrawRectangle(x + 1, y + 1, cs - 2, cs - 2, cell);
 
             if (!g->animating && g->scene == SCENE_GAME && !g->board_over &&
                 g->current == CELL_PLAYER && g->legal[r][c]) {
-                DrawDashedRect(x + 4, y + 4, cs - 8, cs - 8, COL_ACCENT);
+                DrawDashedRect(x + S(4), y + S(4), cs - S(8), cs - S(8), COL_ACCENT);
             }
 
             fa = g->animating ? FindFlip(g, r, c) : NULL;
@@ -4960,19 +5167,19 @@ static void DrawBoard(Game *g)
             if (!m->active) continue;
             cx = ox + m->c * cs + cs / 2;
             cy = oy + m->r * cs + cs / 2;
-            DrawCircle(cx, cy, 11, Fade(BLACK, 0.35f));
+            DrawCircle(cx, cy, S(11), Fade(BLACK, 0.35f));
             DrawItemPictogram(m->type, cx, cy, 1.15f, 1.0f);
         }
     }
 
     for (c = 0; c < BOARD_N; c++) {
         char buf[2] = { cols[c], 0 };
-        DrawText(buf, ox + c * cs + cs / 2 - 4, oy - 12, 10, Fade(WHITE, 0.7f));
+        DrawText(buf, ox + c * cs + cs / 2 - S(4), oy - S(12), S(10), Fade(WHITE, 0.7f));
     }
     for (r = 0; r < BOARD_N; r++) {
         char buf[4];
         sprintf(buf, "%d", r + 1);
-        DrawText(buf, ox - 10, oy + r * cs + cs / 2 - 5, 10, Fade(WHITE, 0.7f));
+        DrawText(buf, ox - S(10), oy + r * cs + cs / 2 - S(5), S(10), Fade(WHITE, 0.7f));
     }
 
     /* flip count popup: hold clearly, then quick fade (above toolbar, full-width bg) */
@@ -4980,8 +5187,8 @@ static void DrawBoard(Game *g)
         char msg[32];
         float a;
         int px = SCREEN_W / 2;
-        int py = UI_TOPBAR_H + UI_BATTLE_H - 20;
-        const int fs = 14;
+        int py = UI_TOPBAR_H + UI_BATTLE_H - S(20);
+        const int fs = S(14);
         int tw;
 
         if (g->popup_timer > POPUP_FADE_DUR)
@@ -4992,7 +5199,7 @@ static void DrawBoard(Game *g)
         }
         sprintf(msg, "+%d FLIP", g->last_flip_total);
         tw = MeasureText(msg, fs);
-        DrawRectangle(px - tw / 2 - 8, py - 2, tw + 16, fs + 6, Fade(BLACK, 0.55f * a));
+        DrawRectangle(px - tw / 2 - 8, py - 2, tw + S(16), fs + 6, Fade(BLACK, 0.55f * a));
         DrawText(msg, px - tw / 2, py, fs, Fade(COL_ACCENT, a));
     }
 }
@@ -5026,9 +5233,9 @@ void Game_Update(Game *g)
     if (g->scene == SCENE_GAME && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
         int mx = (int)m.x;
         int my = (int)m.y;
-        int title_w = MeasureText("JELLY REVERSI", 16);
+        int title_w = MeasureText("JELLY REVERSI", S(16));
         /* Top-left title → return to main */
-        if (my >= 0 && my < UI_TOPBAR_H && mx >= 8 && mx < 38 + title_w + 4) {
+        if (my >= 0 && my < UI_TOPBAR_H && mx >= S(8) && mx < S(38) + title_w + S(4)) {
             Audio_Play(SFX_CLICK);
             ReturnToTitleScreen(g);
             return;
@@ -5162,22 +5369,19 @@ void Game_Draw(Game *g)
         if (g->result == RESULT_LOSE) { msg = "YOU LOSE"; col = ec; }
         DrawGroundBackdrop();
         DrawRectangle(0, 0, SCREEN_W, SCREEN_H, Fade(BLACK, 0.65f));
-        DrawText(msg, SCREEN_W / 2 - MeasureText(msg, 40) / 2, 280, 40, col);
-        DrawResultStatLine("Units ", 340, 18, g->player_units, g->enemy_units, pc, ec);
-        DrawResultStatLine("Reversi ", 372, 18, g->player_stones, g->enemy_stones, pc, ec);
+        DrawText(msg, SCREEN_W / 2 - MeasureText(msg, S(40)) / 2, S(280), S(40), col);
+        DrawResultStatLine("Units ", S(340), S(18), g->player_units, g->enemy_units, pc, ec);
+        DrawResultStatLine("Reversi ", S(372), S(18), g->player_stones, g->enemy_stones, pc, ec);
         {
             const char *diff = (g->difficulty == DIFF_HARD) ? "HARD" : "EASY";
             const char *label = "Difficulty ";
-            const int dfs = 16;
-            Color dc = (g->difficulty == DIFF_HARD)
-                ? (Color){ 255, 150, 130, 255 }
-                : Fade(COL_ACCENT, 0.92f);
+            const int dfs = S(16);
             int lw = MeasureText(label, dfs);
             int dw = MeasureText(diff, dfs);
             int dx = SCREEN_W / 2 - (lw + dw) / 2;
 
-            DrawText(label, dx, 404, dfs, Fade(WHITE, 0.82f));
-            DrawText(diff, dx + lw, 404, dfs, dc);
+            DrawText(label, dx, S(404), dfs, Fade(WHITE, 0.82f));
+            DrawText(diff, dx + lw, S(404), dfs, DifficultyTextColor(g->difficulty));
         }
         {
             Rectangle main_btn, restart_btn;
@@ -5189,8 +5393,8 @@ void Game_Draw(Game *g)
     }
 
     DrawRectangle(0, 0, SCREEN_W, UI_TOPBAR_H, COL_TOPBAR);
-    Game_DrawAppIcon(20, UI_TOPBAR_H / 2, 24);
-    DrawText("JELLY REVERSI", 38, 12, 16, WHITE);
+    Game_DrawAppIcon(S(20), UI_TOPBAR_H / 2, S(32));
+    DrawText("JELLY REVERSI", S(38), S(12), S(16), WHITE);
     {
         const char *turn;
         Color tc;
@@ -5216,7 +5420,7 @@ void Game_Draw(Game *g)
             turn = (g->current == CELL_PLAYER) ? "YOUR TURN" : "AI TURN";
             tc = (g->current == CELL_PLAYER) ? COL_ACCENT : (g->player_is_teal ? COL_TEAM_E : COL_TEAM_P);
         }
-        DrawText(turn, SCREEN_W / 2 - MeasureText(turn, 18) / 2, 11, 18, tc);
+        DrawText(turn, SCREEN_W / 2 - MeasureText(turn, S(18)) / 2, S(11), S(18), tc);
     }
     {
         char left[8];
@@ -5227,12 +5431,12 @@ void Game_Draw(Game *g)
         CountUnits(g);
         sprintf(left, "%d", g->player_stones);
         sprintf(right, "%d", g->enemy_stones);
-        lx = MeasureText(left, 16);
-        rx = MeasureText(right, 16);
-        cx = MeasureText(" : ", 16);
-        DrawText(left, SCREEN_W - 8 - lx - cx - rx, 12, 16, pc);
-        DrawText(" : ", SCREEN_W - 8 - cx - rx, 12, 16, WHITE);
-        DrawText(right, SCREEN_W - 8 - rx, 12, 16, ec);
+        lx = MeasureText(left, S(16));
+        rx = MeasureText(right, S(16));
+        cx = MeasureText(" : ", S(16));
+        DrawText(left, SCREEN_W - S(8) - lx - cx - rx, S(12), S(16), pc);
+        DrawText(" : ", SCREEN_W - S(8) - cx - rx, S(12), S(16), WHITE);
+        DrawText(right, SCREEN_W - S(8) - rx, S(12), S(16), ec);
     }
 
     DrawBattle(g);

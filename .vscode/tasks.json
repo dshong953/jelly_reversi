@@ -6,7 +6,7 @@
       "type": "shell",
       "command": ".\\build.bat",
       "options": {
-        "cwd": "${workspaceFolder}/jelly_reversi",
+        "cwd": "${workspaceFolder}",
         "env": {
           "PATH": "C:\\Users\\blueb\\AppData\\Local\\Microsoft\\WinGet\\Packages\\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\\mingw64\\bin;${env:PATH}"
         }
@@ -27,7 +27,7 @@
       "type": "shell",
       "command": ".\\build\\jelly_reversi.exe",
       "options": {
-        "cwd": "${workspaceFolder}/jelly_reversi"
+        "cwd": "${workspaceFolder}"
       },
       "problemMatcher": [],
       "presentation": {

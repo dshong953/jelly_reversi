@@ -1,0 +1,5 @@
+{
+  "git.ignoredRepositories": [
+    "${workspaceFolder}/third_party/raylib"
+  ]
+}

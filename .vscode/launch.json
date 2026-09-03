@@ -6,7 +6,7 @@
       "type": "node-terminal",
       "request": "launch",
       "command": ".\\build\\jelly_reversi.exe",
-      "cwd": "${workspaceFolder}/jelly_reversi",
+      "cwd": "${workspaceFolder}",
       "preLaunchTask": "build-jelly-reversi",
       "postDebugTask": "kill-jelly-reversi"
     }

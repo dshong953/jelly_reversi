@@ -1,9 +1,0 @@
-# Build artifacts
-/build/
-*.o
-*.a
-*.exe
-
-# Vendored engine (clone locally)
-/third_party/
-/tools/

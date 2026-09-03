@@ -1,5 +1,5 @@
 # Jelly Reversi (젤리버시) - Raylib static build (MinGW)
-# Usage (from jelly_reversi/):
+# Usage (from repo root):
 #   make
 #   make size
 

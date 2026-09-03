@@ -2601,9 +2601,8 @@ static Texture2D g_tree_bg_tex;
 static int g_tree_bg_ready = 0;
 
 static const char *TREE_BG_PATHS[] = {
+    "doc/tree_background.png",
     "tree_background.png",
-    "../tree_background.png",
-    "../../tree_background.png",
     NULL
 };
 

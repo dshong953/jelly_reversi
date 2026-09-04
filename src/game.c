@@ -31,10 +31,10 @@ static const int LAYOUT_SOFT_CAP = 4; /* beyond this, allow tighter / overlap */
 
 /* Dev: number keys 1-7 grant items to first alive player unit. Set 0 before release. */
 #ifndef DEBUG_ITEMS
-#define DEBUG_ITEMS 1
+#define DEBUG_ITEMS 0
 #endif
 #ifndef DEBUG_SKIP_RESULT
-#define DEBUG_SKIP_RESULT 1   /* Dev: 0 key jumps to result. Set 0 before release. */
+#define DEBUG_SKIP_RESULT 0   /* Dev: 0 key jumps to result. Set 0 before release. */
 #endif
 
 enum {

@@ -239,6 +239,7 @@ void Game_FrameShutdown(void);
 void Game_FrameBegin(void);
 void Game_FrameEnd(void);
 void Game_InitTaskbarAppId(void);
+int Game_MonitorForLaunch(void);
 void Game_DefaultWindowSize(int *out_w, int *out_h);
 void Game_ApplyWindowLayout(void);
 void Game_CenterWindow(int win_w, int win_h);

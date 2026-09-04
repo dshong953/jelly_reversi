@@ -168,6 +168,39 @@ static Sound MakeSfxTone(float hz, float dur, float amp)
     return s;
 }
 
+static Sound MakeSfxPoisonTick(void)
+{
+    Wave w;
+    Sound s;
+    float dur = 0.08f;
+    int n = (int)(dur * (float)AUDIO_SR);
+    int16_t *data;
+    int i;
+    const float hz = 330.0f;
+
+    if (n < 32) n = 32;
+    data = (int16_t *)calloc((size_t)n, sizeof(int16_t));
+    if (!data) {
+        memset(&s, 0, sizeof(s));
+        return s;
+    }
+    for (i = 0; i < n; i++) {
+        float t = (float)i / (float)AUDIO_SR;
+        float env = EnvADSR(t, dur, 0.002f, 0.018f, 0.55f, 0.04f);
+        float ph = PI2 * hz * t;
+        float sample = (0.85f * sinf(ph) + 0.20f * sinf(ph * 2.0f)) * 0.62f * env;
+        data[i] = ToS16(sample);
+    }
+    w.frameCount = (unsigned int)n;
+    w.sampleRate = AUDIO_SR;
+    w.sampleSize = 16;
+    w.channels = 1;
+    w.data = data;
+    s = LoadSoundFromWave(w);
+    UnloadWave(w);
+    return s;
+}
+
 static Sound MakeSfxHit(void)
 {
     Wave w;
@@ -895,6 +928,7 @@ void Audio_Init(void)
     g_sfx[SFX_RESULT_FANFARE] = MakeSfxResultFanfare();
     g_sfx[SFX_RESULT_FANFARE_FLAT] = MakeSfxResultFanfareFlat();
     g_sfx[SFX_RESULT_LOSE] = MakeSfxResultLose();
+    g_sfx[SFX_POISON_TICK] = MakeSfxPoisonTick();
 
     for (i = 0; i < SFX_COUNT; i++) {
         float vol = SFX_VOLUME;
@@ -908,6 +942,8 @@ void Audio_Init(void)
             vol = 0.58f;
         if (i == SFX_RESULT_LOSE)
             vol = 0.64f;
+        if (i == SFX_POISON_TICK)
+            vol = 0.58f;
         SetSoundVolume(g_sfx[i], vol);
     }
     for (i = 0; i < FLIP_VOICE_N; i++) {

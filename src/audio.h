@@ -17,6 +17,7 @@ typedef enum {
     SFX_RESULT_FANFARE,
     SFX_RESULT_FANFARE_FLAT,
     SFX_RESULT_LOSE,
+    SFX_POISON_TICK,
     SFX_COUNT
 } SfxId;
 

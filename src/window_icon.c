@@ -195,6 +195,48 @@ void Game_InitTaskbarAppId(void)
 #endif
 }
 
+int Game_MonitorForLaunch(void)
+{
+    int fallback = GetCurrentMonitor();
+    int n = GetMonitorCount();
+
+    if (fallback < 0)
+        fallback = 0;
+
+#if defined(_WIN32)
+    {
+        POINT pt;
+        MONITORINFO mi;
+        HMONITOR hmon;
+        int i;
+        int best = fallback;
+        int best_dist = 0x7fffffff;
+
+        if (!GetCursorPos(&pt))
+            return fallback;
+        hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        mi.cbSize = sizeof(mi);
+        if (!hmon || !GetMonitorInfo(hmon, &mi))
+            return fallback;
+        for (i = 0; i < n; i++) {
+            Vector2 origin = GetMonitorPosition(i);
+            int dx = (int)origin.x - (int)mi.rcMonitor.left;
+            int dy = (int)origin.y - (int)mi.rcMonitor.top;
+            int dist = dx * dx + dy * dy;
+
+            if (dist < best_dist) {
+                best_dist = dist;
+                best = i;
+            }
+        }
+        return best;
+    }
+#else
+    (void)n;
+    return fallback;
+#endif
+}
+
 #if defined(_WIN32)
 static void RefreshTaskbarButton(HWND hwnd)
 {

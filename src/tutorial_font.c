@@ -7,7 +7,7 @@
 
 static Font g_tutorial_font = { 0 };
 static int g_tutorial_font_ready = 0;
-static const int TUTORIAL_FONT_LOAD_SIZE = 56;
+static const int TUTORIAL_FONT_LOAD_SIZE = 72;
 
 static const char *TUTORIAL_FONT_PATHS[] = {
     "C:\\Windows\\Fonts\\malgunbd.ttf",
@@ -20,19 +20,25 @@ static int IsBreakChar(unsigned char c)
     return c == ' ' || c == '\n';
 }
 
+static void TutorialFontApplyFilter(void)
+{
+    if (g_tutorial_font.texture.id != 0)
+        SetTextureFilter(g_tutorial_font.texture, TEXTURE_FILTER_BILINEAR);
+}
+
 static void TutorialFontLoadFromFile(const char *path)
 {
-    g_tutorial_font = LoadFontEx(path, TUTORIAL_FONT_LOAD_SIZE, (int *)TUTORIAL_FONT_CODEPOINTS, TUTORIAL_FONT_CODEPOINT_COUNT);
-    if (g_tutorial_font.texture.id != 0)
-        SetTextureFilter(g_tutorial_font.texture, TEXTURE_FILTER_POINT);
+    g_tutorial_font = LoadFontEx(path, TUTORIAL_FONT_LOAD_SIZE, (int *)TUTORIAL_FONT_CODEPOINTS,
+                                 TUTORIAL_FONT_CODEPOINT_COUNT);
+    TutorialFontApplyFilter();
 }
 
 static void TutorialFontLoadEmbedded(void)
 {
-    g_tutorial_font = LoadFontFromMemory(".ttf", TUTORIAL_FONT_DATA, (int)TUTORIAL_FONT_DATA_SIZE, TUTORIAL_FONT_LOAD_SIZE,
-                                       (int *)TUTORIAL_FONT_CODEPOINTS, TUTORIAL_FONT_CODEPOINT_COUNT);
-    if (g_tutorial_font.texture.id != 0)
-        SetTextureFilter(g_tutorial_font.texture, TEXTURE_FILTER_POINT);
+    g_tutorial_font = LoadFontFromMemory(".ttf", TUTORIAL_FONT_DATA, (int)TUTORIAL_FONT_DATA_SIZE,
+                                         TUTORIAL_FONT_LOAD_SIZE, (int *)TUTORIAL_FONT_CODEPOINTS,
+                                         TUTORIAL_FONT_CODEPOINT_COUNT);
+    TutorialFontApplyFilter();
 }
 
 void TutorialFont_Init(void)
@@ -78,8 +84,32 @@ void TutorialFont_Draw(const char *text, int x, int y, int size, Color color)
 
     if (!text || !g_tutorial_font_ready)
         return;
-    DrawTextEx(g_tutorial_font, text, (Vector2){ pos.x + 1.0f, pos.y + 1.0f }, fs, 1.0f, Fade(BLACK, 0.65f));
+    DrawTextEx(g_tutorial_font, text, (Vector2){ pos.x + 1.0f, pos.y + 1.0f }, fs, 1.0f,
+               Fade(BLACK, 0.55f));
     DrawTextEx(g_tutorial_font, text, pos, fs, 1.0f, color);
+}
+
+void TutorialFont_DrawTitle(const char *text, int x, int y, int size, Color color)
+{
+    float fs = (float)size;
+    Vector2 pos = { (float)x, (float)y };
+    int underline_y;
+    int tw;
+
+    if (!text || !g_tutorial_font_ready)
+        return;
+
+    DrawTextEx(g_tutorial_font, text, (Vector2){ pos.x + 2.0f, pos.y + 2.0f }, fs, 1.0f,
+               Fade(BLACK, 0.45f));
+    DrawTextEx(g_tutorial_font, text, (Vector2){ pos.x + 1.0f, pos.y + 1.0f }, fs, 1.0f,
+               Fade(BLACK, 0.55f));
+    DrawTextEx(g_tutorial_font, text, (Vector2){ pos.x + 1.0f, pos.y }, fs, 1.0f, color);
+    DrawTextEx(g_tutorial_font, text, pos, fs, 1.0f, color);
+
+    tw = TutorialFont_Measure(text, size);
+    underline_y = y + size + 2;
+    DrawRectangle(x, underline_y, tw, 2, Fade(color, 0.85f));
+    DrawRectangle(x, underline_y + 2, tw, 1, Fade(color, 0.35f));
 }
 
 int TutorialFont_Measure(const char *text, int size)
@@ -92,7 +122,8 @@ int TutorialFont_Measure(const char *text, int size)
     return (int)(dim.x + 0.5f);
 }
 
-int TutorialFont_DrawWrapped(const char *text, int x, int y, int max_w, int size, int line_gap, Color color)
+int TutorialFont_DrawWrapped(const char *text, int x, int y, int max_w, int size, int line_gap,
+                             Color color)
 {
     char line[256];
     const char *p;

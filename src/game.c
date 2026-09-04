@@ -21,7 +21,6 @@ static const float COMBAT_GAP = 0.55f;
 static const float COMBAT_ATK_DUR = 0.42f;
 static const float COMBAT_HIT_DUR = 0.50f;
 static const float COMBAT_DEATH_DUR = 0.58f;
-static const float COMBAT_STUN_SKIP_DUR = 0.55f;
 static const float SUMMON_FLY_DUR = 0.48f;
 static const float SUMMON_FLY_STAGGER = 0.05f;
 static const float SHIELD_FX_DUR = 0.85f;
@@ -74,6 +73,7 @@ static void DrawHelpOverlay(const Game *g);
 static Rectangle TitleMuteRect(void);
 static void ToggleGameMute(Game *g);
 static void DrawToolbarBtn(int x, int y, int w, const char *label, int enabled, int battle_skip);
+static void JellyDrawExtents(int level, float scale_mul, int *half_w, int *half_h);
 
 static int JellyShowsPoisonTint(const Game *g, int side_idx, int lane, uint8_t items)
 {
@@ -147,16 +147,27 @@ static Color DifficultyTextColor(int difficulty)
     return Fade(COL_ACCENT, 0.92f);
 }
 
-static void DrawShieldBubbleBehind(int cx, int cy, float alpha, int ox, int oy)
+static void DrawShieldBubbleBehind(int cx, int cy, float alpha, int ox, int oy,
+                                   int level, float scale_mul)
 {
     Color fill = Fade((Color){ 170, 225, 255, 255 }, 0.38f * alpha);
     Color ring_o = Fade((Color){ 100, 195, 255, 255 }, 0.50f * alpha);
     Color ring_i = Fade((Color){ 230, 250, 255, 255 }, 0.42f * alpha);
+    int hw, hh;
+    int by;
+    int rx, ry;
 
-    DrawEllipse(cx + ox, cy + oy - 4, S(24), S(18), fill);
-    DrawEllipseLines(cx + ox, cy + oy - 4, S(26), S(20), ring_o);
-    DrawEllipseLines(cx + ox, cy + oy - 4, S(22), S(17), ring_i);
-    DrawEllipseLines(cx + ox, cy + oy - 4, S(18), S(14), Fade(ring_o, 0.55f * alpha));
+    (void)level;
+    /* Fixed LV6 size for every unit; height matches jelly top..foot exactly. */
+    JellyDrawExtents(6, scale_mul, &hw, &hh);
+    by = cy + oy - hh + S(10);
+    rx = hw + S(3);
+    ry = hh;
+
+    DrawEllipse(cx + ox, by, rx, ry, fill);
+    DrawEllipseLines(cx + ox, by, rx + S(2), ry + S(2), ring_o);
+    DrawEllipseLines(cx + ox, by, rx - S(2), ry - S(1), ring_i);
+    DrawEllipseLines(cx + ox, by, rx - S(5), ry - S(4), Fade(ring_o, 0.55f * alpha));
 }
 
 static void DrawJellyItemIconsOverlay(int cx, int cy, int level, float alpha, int ox, int oy,
@@ -166,7 +177,7 @@ static void DrawJellyItemIconsOverlay(int cx, int cy, int level, float alpha, in
         return;
 
     if ((items & ITEM_MASK_AOE) || (items & ITEM_MASK_STUN)) {
-        int by = cy + oy - S(30) - level * S(2);
+        int by = cy + oy - S(30) - level * S(2) + 1;
         float bob = sinf((float)GetTime() * 5.0f) * (float)S(2);
         int has_aoe = (items & ITEM_MASK_AOE) != 0;
         int has_stun = (items & ITEM_MASK_STUN) != 0;
@@ -1312,8 +1323,10 @@ static void FinishCombatRound(Game *g)
                 int before_inv = u->invuln;
                 int tick_dmg = u->poisoned * POISON_TICK_DMG;
                 ApplyDamage(u, tick_dmg);
-                if (!before_inv)
+                if (!before_inv) {
                     g->poison_tick_fx_t[s][lane] = POISON_TICK_FX_DUR;
+                    Audio_Play(SFX_POISON_TICK);
+                }
                 if (u->hp <= 0)
                     CullDeadUnit(g, s, lane);
             }
@@ -1365,6 +1378,8 @@ static int BeginNextStrike(Game *g)
             g->combat_blocked = 0;
             g->combat_anim_t = 0;
             g->combat_phase = COMBAT_STUN_SKIP;
+            if (!g->combat_fast_resolve)
+                Audio_Play(SFX_POISON_TICK);
             return 1;
         }
 
@@ -1589,7 +1604,7 @@ static void UpdateCombatAnim(Game *g)
     }
 
     if (g->combat_phase == COMBAT_STUN_SKIP) {
-        if (g->combat_anim_t >= COMBAT_STUN_SKIP_DUR)
+        if (g->combat_anim_t >= COMBAT_ATK_DUR + COMBAT_HIT_DUR)
             AdvanceCombatPhase(g);
     }
 }
@@ -2163,6 +2178,8 @@ static struct {
     float oy;
 } g_vp;
 
+static int g_layout_monitor = -1;
+
 static void UpdateViewport(void)
 {
     int sw = GetScreenWidth();
@@ -2170,15 +2187,36 @@ static void UpdateViewport(void)
     float scale_x = (float)sw / (float)SCREEN_W;
     float scale_y = (float)sh / (float)SCREEN_H;
     float scale = scale_x < scale_y ? scale_x : scale_y;
+    int iscale;
+
+    /* Integer upscale keeps pixel-art jellies crisp on large monitors. */
+    iscale = (int)scale;
+    if (iscale >= 1)
+        scale = (float)iscale;
 
     g_vp.scale = scale;
     g_vp.ox = (sw - SCREEN_W * scale) * 0.5f;
     g_vp.oy = (sh - SCREEN_H * scale) * 0.5f;
 }
 
+static int LayoutMonitorIndex(void)
+{
+    int n;
+
+    if (g_layout_monitor >= 0)
+        return g_layout_monitor;
+    n = GetMonitorCount();
+    g_layout_monitor = Game_MonitorForLaunch();
+    if (n < 1)
+        n = 1;
+    if (g_layout_monitor < 0 || g_layout_monitor >= n)
+        g_layout_monitor = 0;
+    return g_layout_monitor;
+}
+
 void Game_DefaultWindowSize(int *out_w, int *out_h)
 {
-    int mon = GetCurrentMonitor();
+    int mon = LayoutMonitorIndex();
     int mw = GetMonitorWidth(mon);
     int mh = GetMonitorHeight(mon);
     const float height_frac = 0.90f;
@@ -2221,7 +2259,7 @@ void Game_ApplyWindowLayout(void)
 
 void Game_CenterWindow(int win_w, int win_h)
 {
-    int mon = GetCurrentMonitor();
+    int mon = LayoutMonitorIndex();
     Vector2 origin = GetMonitorPosition(mon);
     int mw = GetMonitorWidth(mon);
     int mh = GetMonitorHeight(mon);
@@ -2254,6 +2292,7 @@ void Game_FrameInit(void)
 {
     g_frame_rt = LoadRenderTexture(SCREEN_W, SCREEN_H);
     g_frame_rt_ready = 1;
+    SetTextureFilter(g_frame_rt.texture, TEXTURE_FILTER_POINT);
     TutorialFont_Init();
     UpdateViewport();
 }
@@ -2281,10 +2320,15 @@ void Game_FrameEnd(void)
 {
     float dw = SCREEN_W * g_vp.scale;
     float dh = SCREEN_H * g_vp.scale;
+    float frac = g_vp.scale - floorf(g_vp.scale);
+    int smooth = (g_vp.scale < 0.999f) || (frac > 0.02f && frac < 0.98f);
 
     EndTextureMode();
     BeginDrawing();
     ClearBackground(BLACK);
+    /* Nearest for integer scale; bilinear only when forced to fractional shrink. */
+    SetTextureFilter(g_frame_rt.texture,
+                     smooth ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
     DrawTexturePro(
         g_frame_rt.texture,
         (Rectangle){ 0, 0, (float)SCREEN_W, -(float)SCREEN_H },
@@ -2424,7 +2468,8 @@ static void DrawToolbarSetupBadge(const Game *g)
     const int fs = S(14);
     const int stone_r = S(9);
     const int gap = S(6);
-    int x = S(12);
+    /* Left-align with board wood frame outer edge. */
+    int x = BoardOriginX() - S(14);
     int mid_y = UI_TOPBAR_H + UI_BATTLE_H + S(22);
     int stone_cx = x + stone_r;
 
@@ -2545,9 +2590,9 @@ static void DrawDirtPath(int y, int h)
 static void DrawForegroundGrass(int path_bot)
 {
     int x, row;
-    Color blade = { 58, 128, 58, 255 };
-    Color blade_lt = { 82, 158, 72, 255 };
-    Color blade_sun = { 108, 178, 78, 255 };
+    Color blade = { 46, 102, 48, 255 };
+    Color blade_lt = { 64, 124, 56, 255 };
+    Color blade_sun = { 82, 140, 62, 255 };
     int fy = path_bot + S(8);
     int band_h = UI_BATTLE_H - path_bot;
 
@@ -2574,10 +2619,10 @@ static void DrawForegroundGrass(int path_bot)
 static void DrawUpperGrassBand(int path_y)
 {
     int x, row;
-    Color grass = { 68, 132, 62, 255 };
-    Color grass_dk = { 48, 108, 52, 255 };
-    Color grass_lt = { 88, 158, 72, 255 };
-    Color grass_sun = { 112, 178, 78, 255 };
+    Color grass = { 54, 108, 52, 255 };
+    Color grass_dk = { 40, 88, 44, 255 };
+    Color grass_lt = { 70, 128, 60, 255 };
+    Color grass_sun = { 88, 146, 66, 255 };
 
     for (x = 0; x < SCREEN_W; x++) {
         for (row = 0; row < S(20); row++) {
@@ -2600,8 +2645,10 @@ static int g_bg_ready = 0;
 static Texture2D g_tree_bg_tex;
 static int g_tree_bg_ready = 0;
 
-static const char *TREE_BG_PATHS[] = {
+static const char *TREE_BG_REL[] = {
     "doc/tree_background.png",
+    "../doc/tree_background.png",
+    "../../doc/tree_background.png",
     "tree_background.png",
     NULL
 };
@@ -2763,32 +2810,57 @@ static void ImageSoftenTreeOutlines(Image *img)
     ImageSoftenOutlinesPass(img, 1, bush_y, 4);
 }
 
+static int LoadTreeBackgroundFromPath(const char *path)
+{
+    Image img;
+
+    if (path == NULL || path[0] == '\0')
+        return 0;
+    if (!FileExists(path))
+        return 0;
+    img = LoadImage(path);
+    if (img.data == NULL)
+        return 0;
+    if (img.width > 2400) {
+        int nw = 2116;
+        int nh = (int)((float)img.height * (float)nw / (float)img.width + 0.5f);
+        ImageResize(&img, nw, nh);
+    }
+    ImageSoftenTreeOutlines(&img);
+    ImageColorTint(&img, (Color){ 190, 215, 165, 255 });
+    ImageColorBrightness(&img, -6);
+    g_tree_bg_tex = LoadTextureFromImage(img);
+    UnloadImage(img);
+    if (g_tree_bg_tex.id == 0)
+        return 0;
+    SetTextureFilter(g_tree_bg_tex, TEXTURE_FILTER_BILINEAR);
+    g_tree_bg_ready = 1;
+    return 1;
+}
+
 static int EnsureTreeBackgroundTexture(void)
 {
+    const char *app;
+    const char *cwd;
     int i;
 
-    if (g_tree_bg_ready) return g_tree_bg_tex.id != 0;
-    for (i = 0; TREE_BG_PATHS[i]; i++) {
-        Image img;
-        if (!FileExists(TREE_BG_PATHS[i])) continue;
-        img = LoadImage(TREE_BG_PATHS[i]);
-        if (img.data == NULL) continue;
-        if (img.width > 2400) {
-            int nw = 2116;
-            int nh = (int)((float)img.height * (float)nw / (float)img.width + 0.5f);
-            ImageResize(&img, nw, nh);
-        }
-        ImageSoftenTreeOutlines(&img);
-        /* Light harmonize with lower grass band. */
-        ImageColorTint(&img, (Color){ 190, 215, 165, 255 });
-        ImageColorBrightness(&img, -6);
-        g_tree_bg_tex = LoadTextureFromImage(img);
-        UnloadImage(img);
-        if (g_tree_bg_tex.id != 0) {
-            SetTextureFilter(g_tree_bg_tex, TEXTURE_FILTER_BILINEAR);
-            g_tree_bg_ready = 1;
+    if (g_tree_bg_ready)
+        return g_tree_bg_tex.id != 0;
+
+    app = GetApplicationDirectory();
+    cwd = GetWorkingDirectory();
+    if (app == NULL)
+        app = "";
+    if (cwd == NULL)
+        cwd = "";
+
+    for (i = 0; TREE_BG_REL[i]; i++) {
+        if (LoadTreeBackgroundFromPath(TREE_BG_REL[i]))
             return 1;
-        }
+        if (app[0] != '\0' && LoadTreeBackgroundFromPath(TextFormat("%s%s", app, TREE_BG_REL[i])))
+            return 1;
+        if (cwd[0] != '\0' && LoadTreeBackgroundFromPath(TextFormat("%s/%s", cwd, TREE_BG_REL[i])))
+            return 1;
     }
     g_tree_bg_ready = 1;
     return 0;
@@ -2819,7 +2891,7 @@ static void EnsureBackdropCached(void)
     if (g_bg_ready) return;
     g_bg_rt = LoadRenderTexture(SCREEN_W, UI_BATTLE_H);
     BeginTextureMode(g_bg_rt);
-    ClearBackground((Color){ 72, 140, 64, 255 });
+    ClearBackground((Color){ 56, 108, 52, 255 });
 
     DrawTreeBackgroundImage(path_y);
 
@@ -2888,7 +2960,7 @@ static void DrawUnitHudAt(int cx, int cy, int hp, int max_hp, int level, int is_
         DrawRectangle(bar_x + fill_w - pw, bar_y, pw, bar_h, Fade(COL_POISON_TX, alpha));
     }
     DrawRectangleLinesEx((Rectangle){ (float)bar_x, (float)bar_y, (float)bar_w, (float)bar_h }, 1,
-                         Fade(WHITE, 0.55f * alpha));
+                         Fade(BLACK, 0.9f * alpha));
     sprintf(hp_s, "%d/%d", hp < 0 ? 0 : hp, max_hp);
     DrawText(hp_s, cx - MeasureText(hp_s, S(10)) / 2, bar_y + S(8), S(10), Fade(WHITE, 0.9f * alpha));
 
@@ -2997,22 +3069,32 @@ static void DrawItemPictogram(ItemId type, int cx, int cy, float s, float alpha)
                    Fade(WHITE, 0.95f * alpha));
         break;
     }
-    case ITEM_INVULN: { /* 5-gon heater: cream|gold split, even rim via outer-inner poly */
+    case ITEM_INVULN: { /* 5-gon heater: cream|gold split; centered with 1px top/bottom pad */
         Color rim = Fade((Color){ 70, 42, 8, 255 }, 0.70f * alpha);
         Color cream = Fade((Color){ 255, 246, 214, 255 }, alpha);
         Color gold = Fade((Color){ 230, 170, 40, 255 }, alpha);
-        const float aspect_y = 1.22f;
-        float sc = 11.2f * s;
-        float rim_w = 0.85f * s;
+        const float aspect_y = 1.10f;
+        const float nudge_k = 0.16f;
+        float max_ext = 8.5f * s - 1.0f; /* peer icon radius, 1px top+bottom margin */
+        float half_h;
+        float sc;
+        float rim_w = 0.90f * s;
+        int draw_cy;
         Vector2 po[5];
         Vector2 pi[5];
-        Vector2 ctr = { (float)cx, (float)cy };
+        Vector2 ctr;
         Vector2 mid_top;
         Vector2 mid_bot;
         int k;
+        if (max_ext < 5.0f * s)
+            max_ext = 5.0f * s;
+        half_h = max_ext / (1.0f + nudge_k);
+        sc = (half_h * 2.0f) / aspect_y;
         if (rim_w < 0.75f) rim_w = 0.75f;
-        DrawHeaterOutline(cx, cy, sc, aspect_y, po);
-        DrawHeaterOutline(cx, cy, sc - rim_w, aspect_y, pi);
+        draw_cy = cy + (int)(half_h * nudge_k + 0.5f);
+        ctr = (Vector2){ (float)cx, (float)draw_cy };
+        DrawHeaterOutline(cx, draw_cy, sc, aspect_y, po);
+        DrawHeaterOutline(cx, draw_cy, sc - rim_w, aspect_y, pi);
         for (k = 0; k < 5; k++)
             FillTri2(ctr, po[k], po[(k + 1) % 5], rim);
         mid_top = (Vector2){ (float)cx, pi[0].y };
@@ -3207,7 +3289,7 @@ static void DrawReversiWinBonusBanner(const Game *g)
     TeamPlacementRect(wi, &rc);
     team = TeamColorForSide(g, wi);
     sprintf(line2, "+%d ATK", bonus);
-    y = (int)rc.y - 48;
+    y = (int)rc.y - S(32);
     x1 = (int)(rc.x + rc.width * 0.5f - (float)MeasureText(line1, fs1) * 0.5f);
     x2 = (int)(rc.x + rc.width * 0.5f - (float)MeasureText(line2, fs2) * 0.5f);
 
@@ -3426,12 +3508,15 @@ static void JellyDrawExtents(int level, float scale_mul, int *half_w, int *half_
 {
     int lv = level < 1 ? 1 : (level > 6 ? 6 : level);
     float s = scale_mul;
+    int cell;
     int dw, dh;
 
     if (s < 0.35f) s = 0.35f;
     s *= (float)RENDER_SCALE;
-    dw = (int)(JELLY_PX_W[lv] * s + 0.5f);
-    dh = (int)(JELLY_PX_H[lv] * s + 0.5f);
+    cell = (int)(s + 0.5f);
+    if (cell < 1) cell = 1;
+    dw = JELLY_PX_W[lv] * cell;
+    dh = JELLY_PX_H[lv] * cell;
     if (half_w) *half_w = dw / 2;
     if (half_h) *half_h = dh / 2;
 }
@@ -3485,10 +3570,13 @@ static void DrawJellyScaled(int cx, int cy, int level, int is_teal, float alpha,
 
     if (s < 0.35f) s = 0.35f;
     s *= (float)RENDER_SCALE;
-    dw = (int)(sw * s + 0.5f);
-    dh = (int)(sh * s + 0.5f);
-    if (dw < 1) dw = 1;
-    if (dh < 1) dh = 1;
+    {
+        int cell = (int)(s + 0.5f);
+        if (cell < 1) cell = 1;
+        s = (float)cell;
+        dw = sw * cell;
+        dh = sh * cell;
+    }
     ox = cx - dw / 2;
     /* Foot-align: all levels share the same baseline under cy. */
     oy = cy - dh + S(10);
@@ -3527,8 +3615,8 @@ static void DrawJellyScaled(int cx, int cy, int level, int is_teal, float alpha,
                 if (!need) continue;
                 px = ox + (int)(nx * s);
                 py = oy + (int)(ny * s);
-                pw = ox + (int)((nx + 1) * s) - px;
-                ph = oy + (int)((ny + 1) * s) - py;
+                pw = (int)s;
+                ph = (int)s;
                 if (pw < 1) pw = 1;
                 if (ph < 1) ph = 1;
                 DrawRectangle(px, py, pw, ph, Fade(outline, alpha));
@@ -3546,8 +3634,8 @@ static void DrawJellyScaled(int cx, int cy, int level, int is_teal, float alpha,
             if (c == JELLY_PX_EMPTY || c == JELLY_PX_OUT) continue;
             px = ox + (int)(x * s);
             py = oy + (int)(y * s);
-            pw = ox + (int)((x + 1) * s) - px;
-            ph = oy + (int)((y + 1) * s) - py;
+            pw = (int)s;
+            ph = (int)s;
             if (pw < 1) pw = 1;
             if (ph < 1) ph = 1;
             col = pal[c];
@@ -3654,7 +3742,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
             }
 
             if (disp_shield > 0)
-                DrawShieldBubbleBehind(cx, cy, ghost_alpha, 0, 0);
+                DrawShieldBubbleBehind(cx, cy, ghost_alpha, 0, 0, disp_lv, 1.0f);
             DrawJellyScaled(cx, cy, disp_lv, is_teal, ghost_alpha, scale_mul, side_idx != 0,
                             color_mode);
             DrawJellyItemIconsOverlay(cx, cy, disp_lv, ghost_alpha, 0, 0,
@@ -3738,7 +3826,7 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
             }
 
             if (disp_shield > 0)
-                DrawShieldBubbleBehind(cx, cy, alpha, ox, oy);
+                DrawShieldBubbleBehind(cx, cy, alpha, ox, oy, u->level, scale_mul);
             DrawJellyScaled(cx + ox, cy + oy, u->level, is_teal, alpha, scale_mul, side_idx != 0,
                             color_mode);
 
@@ -3771,10 +3859,22 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
             if (u->stunned || is_stun_skip) {
                 float t = (float)GetTime();
                 int k;
+                int fx_hw, fx_hh;
+                int jelly_top;
+                int head_y;
+                float orbit_r;
+
+                JellyDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
+                /* Match DrawJellyScaled foot align: top = cy - dh + S(10). */
+                jelly_top = cy + oy - fx_hh * 2 + S(10);
+                head_y = jelly_top - S(6);
+                orbit_r = (float)(S(5) + fx_hw / 5);
+                if (orbit_r < 10.0f)
+                    orbit_r = 10.0f;
                 for (k = 0; k < 3; k++) {
                     float ang = t * 3.0f + (float)k * 2.094f;
-                    int sx = cx + ox + (int)(cosf(ang) * 14.0f);
-                    int sy = cy + oy - 28 + (int)(sinf(ang) * 4.0f);
+                    int sx = cx + ox + (int)(cosf(ang) * orbit_r);
+                    int sy = head_y + (int)(sinf(ang) * (orbit_r * 0.28f));
                     DrawCircle(sx, sy, 3, Fade(COL_ACCENT, alpha));
                     DrawCircle(sx, sy, 1, Fade(WHITE, alpha));
                 }
@@ -3783,9 +3883,16 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
             /* Stunned unit's turn: blink outline + STUN label (no lunge) */
             if (is_stun_skip) {
                 float blink = 0.4f + 0.6f * fabsf(sinf((float)GetTime() * 4.2f));
-                DrawCircleLines(cx + ox, cy + oy, S(24), Fade(COL_ACCENT, blink * alpha));
-                DrawCircleLines(cx + ox, cy + oy, S(28), Fade(COL_ACCENT, blink * 0.7f * alpha));
-                DrawText("STUN", cx + ox - MeasureText("STUN", S(12)) / 2, cy + oy - S(42), S(12),
+                int fx_hw, fx_hh;
+                int jelly_top;
+                int label_y;
+
+                JellyDrawExtents(u->level, scale_mul, &fx_hw, &fx_hh);
+                jelly_top = cy + oy - fx_hh * 2 + S(10);
+                label_y = jelly_top - S(24);
+                DrawCircleLines(cx + ox, cy + oy, fx_hw + S(8), Fade(COL_ACCENT, blink * alpha));
+                DrawCircleLines(cx + ox, cy + oy, fx_hw + S(12), Fade(COL_ACCENT, blink * 0.7f * alpha));
+                DrawText("STUN", cx + ox - MeasureText("STUN", S(12)) / 2, label_y, S(12),
                          Fade(COL_ACCENT, blink * alpha));
             }
 
@@ -3888,15 +3995,20 @@ static void DrawBattleSide(const Game *g, int side_idx, int is_teal, const int g
                 if (u->level >= UNIT_LV_MAX) {
                     int hp_gain, shield_gain;
                     CalcLv6MergeGain(u->hp, u->max_hp, ghost_lv[lane], &hp_gain, &shield_gain);
-                    if (shield_gain > 0)
-                        sprintf(m, "+%d HP +%d", hp_gain, shield_gain);
-                    else
+                    if (shield_gain > 0) {
+                        sprintf(m, "+%d", shield_gain);
+                        col = (Color){ 120, 200, 255, 255 };
+                    } else if (hp_gain > 0) {
                         sprintf(m, "+%d HP", hp_gain);
-                    col = (Color){ 80, 220, 120, 255 };
+                        col = COL_HEAL_TX;
+                    } else {
+                        m[0] = '\0';
+                    }
                 } else {
                     sprintf(m, "+%d", ghost_lv[lane]);
                 }
-                DrawText(m, cx + S(26), cy - S(12), S(14), col);
+                if (m[0])
+                    DrawText(m, cx + S(26), cy - S(12), S(14), col);
             }
         }
     }
@@ -3966,11 +4078,17 @@ static Rectangle ToolbarBtnRect(ToolbarBtn btn)
 {
     int y = ToolbarBtnY();
     switch (btn) {
-    case TB_PASS_SKIP: return (Rectangle){
-        (float)(BoardOriginX() + BOARD_PX - S(64)),
-        (float)y,
-        (float)S(64), (float)S(32)
-    };
+    case TB_PASS_SKIP: {
+        /* Right-align with board wood frame outer edge. */
+        int frame = S(14);
+        int btn_w = S(64);
+        int right = BoardOriginX() + BOARD_PX + frame;
+        return (Rectangle){
+            (float)(right - btn_w),
+            (float)y,
+            (float)btn_w, (float)S(32)
+        };
+    }
     case TB_SPEED:     return (Rectangle){ (float)(SCREEN_W / 2 - S(70)), (float)y, (float)S(40), (float)S(32) };
     case TB_MUTE:      return (Rectangle){ (float)(SCREEN_W / 2 - S(20)), (float)y, (float)S(40), (float)S(32) };
     case TB_HELP:      return (Rectangle){ (float)(SCREEN_W / 2 + S(30)), (float)y, (float)S(40), (float)S(32) };
@@ -4031,7 +4149,7 @@ static const signed char MUTE_WAVE_PX[][2] = {
 /* muted=1: speaker+X, muted=0: speaker+waves */
 static void DrawMuteIcon(int cx, int cy, int muted)
 {
-    const int psz = 2;
+    const int psz = 3;
     Color outline = { 20, 20, 22, 255 };
     Color gold = { 250, 220, 60, 255 };
     int ox = cx - (MUTE_ICON_W * psz) / 2;
@@ -4176,13 +4294,11 @@ typedef struct {
 
 #define HELP_PAGE_COUNT 3
 #define HELP_PANEL_H (float)(680 * RENDER_SCALE)
-#define HELP_NAV_H (float)S(48)
-#define HELP_NAV_PAD 8.0f
 #define HELP_NAV_BTN_H (float)S(40)
 #define HELP_NAV_BTN_W (float)S(40)
 #define HELP_FS_TITLE S(26)
 #define HELP_FS_BODY S(19)
-#define HELP_FS_BODY_GAP S(7)
+#define HELP_FS_BODY_GAP S(8)
 #define HELP_FS_ITEM S(18)
 #define HELP_FS_ITEM_GAP S(5)
 #define HELP_FS_ITEM_ROW S(30)
@@ -4192,35 +4308,42 @@ typedef struct {
 #define HELP_FS_CAP S(16)
 
 #define HELP_CLOSE_BTN_SZ (float)S(36)
-#define HELP_CLOSE_INSET (float)S(8)
+/* Same inset for close (top/right) and nav arrows (left/right/bottom). */
+#define HELP_EDGE_INSET (float)S(16)
+#define HELP_TITLE_Y (UI_TOPBAR_H + S(14))
+/* Content starts below the top-right close button. */
+#define HELP_CONTENT_Y (UI_TOPBAR_H + S(8) + (int)HELP_EDGE_INSET + (int)HELP_CLOSE_BTN_SZ + S(10))
 
 static HelpOverlayLayout HelpOverlayLayoutGet(int page)
 {
     HelpOverlayLayout L;
-    float nav_y;
     float btn_y;
     float close_w = 68.0f;
 
     L.panel = (Rectangle){ (float)S(24), (float)(UI_TOPBAR_H + S(8)), (float)S(432), HELP_PANEL_H };
-    L.btn_close = (Rectangle){ L.panel.x + L.panel.width - HELP_CLOSE_INSET - HELP_CLOSE_BTN_SZ,
-                               L.panel.y + HELP_CLOSE_INSET,
-                               HELP_CLOSE_BTN_SZ, HELP_CLOSE_BTN_SZ };
-    nav_y = L.panel.y + L.panel.height - HELP_NAV_H - HELP_NAV_PAD;
-    L.nav_bar = (Rectangle){ L.panel.x, nav_y, L.panel.width, HELP_NAV_H };
-    btn_y = nav_y + (HELP_NAV_H - HELP_NAV_BTN_H) * 0.5f;
+    L.btn_close = (Rectangle){
+        L.panel.x + L.panel.width - HELP_EDGE_INSET - HELP_CLOSE_BTN_SZ,
+        L.panel.y + HELP_EDGE_INSET,
+        HELP_CLOSE_BTN_SZ, HELP_CLOSE_BTN_SZ
+    };
+    btn_y = L.panel.y + L.panel.height - HELP_EDGE_INSET - HELP_NAV_BTN_H;
+    L.nav_bar = (Rectangle){ L.panel.x, btn_y, L.panel.width, HELP_NAV_BTN_H };
     L.page_text_fs = HELP_FS_NAV;
-    L.page_text_y = (int)(nav_y + (HELP_NAV_H - L.page_text_fs) * 0.5f);
+    L.page_text_y = (int)(btn_y + (HELP_NAV_BTN_H - (float)L.page_text_fs) * 0.5f);
     L.show_prev = (page > 0) ? 1 : 0;
     L.next_is_close = (page >= HELP_PAGE_COUNT - 1) ? 1 : 0;
-    L.btn_prev = (Rectangle){ L.panel.x + (float)S(16), btn_y, HELP_NAV_BTN_W, HELP_NAV_BTN_H };
+    L.btn_prev = (Rectangle){ L.panel.x + HELP_EDGE_INSET, btn_y, HELP_NAV_BTN_W, HELP_NAV_BTN_H };
     if (L.next_is_close && TutorialFont_Ready())
         close_w = (float)TutorialFont_Measure(TUT_BTN_CLOSE, HELP_FS_CLOSE) + (float)S(20);
     if (L.next_is_close)
-        L.btn_next = (Rectangle){ L.panel.x + L.panel.width - 16.0f - close_w, btn_y, close_w,
-                                  HELP_NAV_BTN_H };
+        L.btn_next = (Rectangle){
+            L.panel.x + L.panel.width - HELP_EDGE_INSET - close_w, btn_y, close_w, HELP_NAV_BTN_H
+        };
     else
-        L.btn_next = (Rectangle){ L.panel.x + L.panel.width - (float)S(16) - HELP_NAV_BTN_W, btn_y,
-                                  HELP_NAV_BTN_W, HELP_NAV_BTN_H };
+        L.btn_next = (Rectangle){
+            L.panel.x + L.panel.width - HELP_EDGE_INSET - HELP_NAV_BTN_W, btn_y,
+            HELP_NAV_BTN_W, HELP_NAV_BTN_H
+        };
     return L;
 }
 
@@ -4287,8 +4410,8 @@ static void DrawHelpPanelChrome(int page)
                       L.page_text_fs, COL_ACCENT);
 }
 
-#define HELP_RULE_BLOCK_H S(158)
-#define HELP_RULE_BLOCK_GAP S(14)
+#define HELP_RULE_BLOCK_H S(170)
+#define HELP_RULE_BLOCK_GAP S(12)
 #define HELP_RULE_BLOCK_STEP (HELP_RULE_BLOCK_H + HELP_RULE_BLOCK_GAP)
 #define HELP_RULE_ILLUST_W S(128)
 #define HELP_RULE_ILLUST_X0 S(36)
@@ -4387,6 +4510,8 @@ static void DrawTutorialLaneRow(int x, int y, int lv, int is_teal, int hp_pct, i
     DrawJellyScaled(x, y, lv, is_teal, 1.0f, scale, 0, JELLY_COLOR_NORMAL);
     DrawRectangle(x - bar_w / 2, bar_y, bar_w, S(4), Fade(BLACK, 0.45f));
     DrawRectangle(x - bar_w / 2, bar_y, fill_w, S(4), is_teal ? COL_TEAM_P : COL_TEAM_E);
+    DrawRectangleLinesEx((Rectangle){ (float)(x - bar_w / 2), (float)bar_y, (float)bar_w, (float)S(4) },
+                         1, Fade(BLACK, 0.9f));
 }
 
 static void DrawTutorialCrossMark(int cx, int cy, float half, Color col)
@@ -4422,9 +4547,54 @@ static void DrawTutorialBonusMock(int x, int y)
     TutorialFont_Draw(TUT_BONUS_ATK, x2, y + S(16), fs_atk, WHITE);
 }
 
+static const char *HelpRuleStripNumber(const char *text, int *out_num)
+{
+    if (text && text[0] >= '1' && text[0] <= '9' && text[1] == '.' && text[2] == ' ') {
+        if (out_num)
+            *out_num = text[0] - '0';
+        return text + 3;
+    }
+    if (out_num)
+        *out_num = 0;
+    return text ? text : "";
+}
+
+static void DrawHelpNumberBadge(int cx, int cy, int num)
+{
+    char buf[4];
+    int fs = HELP_FS_BODY;
+    int r = S(11);
+    int tw;
+
+    sprintf(buf, "%d", num);
+    DrawCircle(cx, cy, r, (Color){ 40, 90, 55, 255 });
+    DrawCircleLines(cx, cy, r, COL_LEAF);
+    tw = TutorialFont_Measure(buf, fs);
+    TutorialFont_Draw(buf, cx - tw / 2, cy - fs / 2, fs, COL_ACCENT);
+}
+
 static void DrawHelpRuleBlock(int y, const char *text, void (*draw_illust)(int))
 {
-    DrawRectangle(HELP_RULE_ILLUST_X0, y, HELP_RULE_ILLUST_W, HELP_RULE_ILLUST_BODY_H, Fade(BLACK, 0.18f));
+    const int card_x = S(32);
+    const int card_w = S(416);
+    const int card_pad = S(2);
+    int num = 0;
+    const char *body;
+    int badge_cx;
+    int badge_cy;
+    int text_x;
+    int text_w;
+
+    body = HelpRuleStripNumber(text, &num);
+    DrawRectangle(card_x, y - card_pad, card_w, HELP_RULE_ILLUST_BODY_H + card_pad * 2,
+                  Fade(BLACK, 0.22f));
+    DrawRectangleLinesEx(
+        (Rectangle){ (float)card_x, (float)(y - card_pad), (float)card_w,
+                     (float)(HELP_RULE_ILLUST_BODY_H + card_pad * 2) },
+        1, Fade(COL_LEAF, 0.28f));
+
+    DrawRectangle(HELP_RULE_ILLUST_X0, y, HELP_RULE_ILLUST_W, HELP_RULE_ILLUST_BODY_H,
+                  Fade(BLACK, 0.18f));
     DrawRectangleLinesEx((Rectangle){ (float)HELP_RULE_ILLUST_X0, (float)y, (float)HELP_RULE_ILLUST_W,
                                       (float)HELP_RULE_ILLUST_BODY_H },
                          1, Fade(COL_LEAF, 0.35f));
@@ -4433,8 +4603,17 @@ static void DrawHelpRuleBlock(int y, const char *text, void (*draw_illust)(int))
         draw_illust(y);
         EndScissorMode();
     }
-    TutorialFont_DrawWrapped(text, HELP_RULE_TEXT_X, y + S(8), HELP_RULE_TEXT_W, HELP_FS_BODY,
-                             HELP_FS_BODY_GAP, WHITE);
+
+    badge_cx = HELP_RULE_TEXT_X + S(11);
+    badge_cy = y + S(8) + HELP_FS_BODY / 2;
+    text_x = HELP_RULE_TEXT_X;
+    text_w = HELP_RULE_TEXT_W;
+    if (num > 0) {
+        DrawHelpNumberBadge(badge_cx, badge_cy, num);
+        text_x = HELP_RULE_TEXT_X + S(28);
+        text_w = HELP_RULE_TEXT_W - S(28);
+    }
+    TutorialFont_DrawWrapped(body, text_x, y + S(8), text_w, HELP_FS_BODY, HELP_FS_BODY_GAP, WHITE);
 }
 
 static void DrawTutorialIllustP1_1(int block_y)
@@ -4444,10 +4623,22 @@ static void DrawTutorialIllustP1_1(int block_y)
     const int oy = block_y + (HELP_RULE_ILLUST_BODY_H - content_h) / 2;
     const int ox = HelpIllustBoxCx() - (5 * cs) / 2;
     const int row2y = oy + cs + S(10);
+    const float jelly_scale = 0.84f;
+    const int jelly_lv = 3;
+    int jelly_cell = (int)(jelly_scale * (float)RENDER_SCALE + 0.5f);
+    int jelly_foot;
+    int jelly_mid_y;
+    int jelly_dh;
     int i;
     static const int dark[5] = { 1, 0, 1, 0, 1 };
     static const int teal[5] = { 1, 0, 0, 0, 1 };
     static const int stone[5] = { 1, 1, 1, 1, 1 };
+
+    if (jelly_cell < 1)
+        jelly_cell = 1;
+    jelly_dh = JELLY_PX_H[jelly_lv] * jelly_cell;
+    jelly_foot = row2y + S(8);
+    jelly_mid_y = jelly_foot - jelly_dh / 2 + S(10);
 
     for (i = 0; i < 5; i++) {
         int cx = ox + i * cs;
@@ -4459,9 +4650,11 @@ static void DrawTutorialIllustP1_1(int block_y)
             DrawRectangleLinesEx((Rectangle){ (float)cx + 1.0f, (float)oy + 1.0f, (float)cs - 2.0f, (float)cs - 2.0f },
                                  (float)S(2), Fade(COL_LEAF, 0.85f));
     }
-    DrawTutorialArrow(HelpIllustBoxCx() - S(24), row2y, HelpIllustBoxCx() - S(4), row2y, COL_ACCENT, 2.6f);
-    DrawJellyScaled(HelpIllustBoxCx() + S(16), row2y, 3, 1, 1.0f, 0.84f, 0, JELLY_COLOR_NORMAL);
-    TutorialFont_Draw(TUT_ILLUST_LV, HelpIllustBoxCx() - S(10), row2y + S(16), HELP_FS_CAP, COL_ACCENT);
+    DrawTutorialArrow(HelpIllustBoxCx() - S(24), jelly_mid_y, HelpIllustBoxCx() - S(4), jelly_mid_y, COL_ACCENT,
+                      2.6f);
+    DrawJellyScaled(HelpIllustBoxCx() + S(16), jelly_foot, jelly_lv, 1, 1.0f, jelly_scale, 0,
+                    JELLY_COLOR_NORMAL);
+    TutorialFont_Draw(TUT_ILLUST_LV, HelpIllustBoxCx() - S(10), jelly_foot + S(14), HELP_FS_CAP, COL_ACCENT);
 }
 
 static void DrawTutorialIllustP1_2(int block_y)
@@ -4658,8 +4851,8 @@ static void DrawTutorialMiniHpBar(int cx, int cy, int hp, int max_hp, int poison
             pw = fill_w;
         DrawRectangle(bar_x + fill_w - pw, cy, pw, bar_h, Fade(COL_POISON_TX, alpha));
     }
-    DrawRectangleLinesEx((Rectangle){ (float)bar_x, (float)cy, (float)bar_w, (float)bar_h }, (float)S(1),
-                         Fade(WHITE, 0.45f * alpha));
+    DrawRectangleLinesEx((Rectangle){ (float)bar_x, (float)cy, (float)bar_w, (float)bar_h }, 1,
+                         Fade(BLACK, 0.9f * alpha));
     if (shield > 0) {
         char sh[8];
         sprintf(sh, "%d", shield);
@@ -4741,9 +4934,9 @@ static void DrawHelpItemList(int y)
 
 static void DrawHelpPage0(void)
 {
-    int y0 = UI_TOPBAR_H + S(42);
+    int y0 = HELP_CONTENT_Y;
 
-    TutorialFont_Draw(TUT_TITLE1, S(48), UI_TOPBAR_H + S(14), HELP_FS_TITLE, COL_ACCENT);
+    TutorialFont_DrawTitle(TUT_TITLE1, S(48), HELP_TITLE_Y, HELP_FS_TITLE, COL_ACCENT);
     DrawHelpRuleBlock(y0, TUT_P1_1, DrawTutorialIllustP1_1);
     DrawHelpRuleBlock(y0 + HELP_RULE_BLOCK_STEP, TUT_P1_2, DrawTutorialIllustP1_2);
     DrawHelpRuleBlock(y0 + HELP_RULE_BLOCK_STEP * 2, TUT_P1_3, DrawTutorialIllustP1_3);
@@ -4751,9 +4944,9 @@ static void DrawHelpPage0(void)
 
 static void DrawHelpPage1(void)
 {
-    int y0 = UI_TOPBAR_H + S(42);
+    int y0 = HELP_CONTENT_Y;
 
-    TutorialFont_Draw(TUT_TITLE2, S(48), UI_TOPBAR_H + S(14), HELP_FS_TITLE, COL_ACCENT);
+    TutorialFont_DrawTitle(TUT_TITLE2, S(48), HELP_TITLE_Y, HELP_FS_TITLE, COL_ACCENT);
     DrawHelpRuleBlock(y0, TUT_P2_1, DrawTutorialIllustP2_1);
     DrawHelpRuleBlock(y0 + HELP_RULE_BLOCK_STEP, TUT_P2_2, DrawTutorialIllustP2_2);
     DrawHelpRuleBlock(y0 + HELP_RULE_BLOCK_STEP * 2, TUT_P2_3, DrawTutorialIllustP2_3);
@@ -4761,13 +4954,13 @@ static void DrawHelpPage1(void)
 
 static void DrawHelpPage2(void)
 {
-    int y0 = UI_TOPBAR_H + S(42);
+    int y0 = HELP_CONTENT_Y;
     int intro_lines;
     int grid_y;
     int list_y;
     int i;
 
-    TutorialFont_Draw(TUT_TITLE3, HELP_P3_X, UI_TOPBAR_H + S(14), HELP_FS_TITLE, COL_ACCENT);
+    TutorialFont_DrawTitle(TUT_TITLE3, HELP_P3_X, HELP_TITLE_Y, HELP_FS_TITLE, COL_ACCENT);
     intro_lines = TutorialFont_DrawWrapped(TUT_P3_INTRO, HELP_P3_X, y0, HELP_P3_W, HELP_FS_BODY,
                                            HELP_FS_BODY_GAP, WHITE);
     grid_y = y0 + intro_lines * (HELP_FS_BODY + HELP_FS_BODY_GAP) + S(8);

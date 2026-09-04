@@ -2645,6 +2645,8 @@ static int g_bg_ready = 0;
 static Texture2D g_tree_bg_tex;
 static int g_tree_bg_ready = 0;
 
+#include "tree_background_png.inc"
+
 static const char *TREE_BG_REL[] = {
     "doc/tree_background.png",
     "../doc/tree_background.png",
@@ -2810,15 +2812,8 @@ static void ImageSoftenTreeOutlines(Image *img)
     ImageSoftenOutlinesPass(img, 1, bush_y, 4);
 }
 
-static int LoadTreeBackgroundFromPath(const char *path)
+static int LoadTreeBackgroundFromImage(Image img)
 {
-    Image img;
-
-    if (path == NULL || path[0] == '\0')
-        return 0;
-    if (!FileExists(path))
-        return 0;
-    img = LoadImage(path);
     if (img.data == NULL)
         return 0;
     if (img.width > 2400) {
@@ -2838,6 +2833,28 @@ static int LoadTreeBackgroundFromPath(const char *path)
     return 1;
 }
 
+static int LoadTreeBackgroundFromPath(const char *path)
+{
+    Image img;
+
+    if (path == NULL || path[0] == '\0')
+        return 0;
+    if (!FileExists(path))
+        return 0;
+    img = LoadImage(path);
+    return LoadTreeBackgroundFromImage(img);
+}
+
+static int LoadTreeBackgroundEmbedded(void)
+{
+    Image img;
+
+    if (TREE_BG_PNG_SIZE <= 0)
+        return 0;
+    img = LoadImageFromMemory(".png", TREE_BG_PNG_DATA, TREE_BG_PNG_SIZE);
+    return LoadTreeBackgroundFromImage(img);
+}
+
 static int EnsureTreeBackgroundTexture(void)
 {
     const char *app;
@@ -2846,6 +2863,9 @@ static int EnsureTreeBackgroundTexture(void)
 
     if (g_tree_bg_ready)
         return g_tree_bg_tex.id != 0;
+
+    if (LoadTreeBackgroundEmbedded())
+        return 1;
 
     app = GetApplicationDirectory();
     cwd = GetWorkingDirectory();

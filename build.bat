@@ -26,6 +26,8 @@ copy /Y third_party\raylib\src\libraylib.a build\libraylib.a >nul
 echo === Building jelly_reversi ===
 python tools\gen_tutorial_font.py
 if errorlevel 1 exit /b 1
+python tools\gen_tree_bg_embed.py
+if errorlevel 1 exit /b 1
 REM Always regenerate ICO from window_icon.c so art changes are picked up.
 gcc -O2 -std=c99 -DICON_GEN_MAIN -DPLATFORM_DESKTOP -Ithird_party/raylib/src -Isrc -c src/window_icon.c -o build/window_icon_gen.o
 if errorlevel 1 exit /b 1
